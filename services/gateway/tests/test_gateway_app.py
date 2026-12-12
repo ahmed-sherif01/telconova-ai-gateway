@@ -1,6 +1,8 @@
 import json
+from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from common.schemas import Tier
@@ -9,6 +11,7 @@ from gateway.routing.resilience import CircuitBreaker, CircuitState
 
 FakeLiteLLM = Any
 CI_KEY = "test-ci-key"
+REGISTER_FILE = Path(__file__).resolve().parents[3] / "infra" / "model_garden.yaml"
 
 
 def user(text: str) -> dict[str, str]:
@@ -321,3 +324,84 @@ def test_open_circuit_fails_fast(make_client: Any, fake_litellm: FakeLiteLLM) ->
     response = _post(client, model="telco-chat", messages=[user("hi")])
     assert response.status_code == 503
     assert len(fake_litellm.requests("trusted")) == received
+
+
+# --- Model register and cost.
+
+
+def _cost(model: str, alias: str, client: str = "chat-app") -> float:
+    from prometheus_client import REGISTRY
+
+    value = REGISTRY.get_sample_value(
+        "llm_cost_eur_total",
+        {
+            "client": client,
+            "tier": "trusted" if model == "qwen3.5-2b" else "external",
+            "alias": alias,
+            "model": model,
+        },
+    )
+    return value or 0.0
+
+
+def test_response_names_the_register_model(client: TestClient) -> None:
+    general = _post(client, model="telco-general", messages=[user("What is 5G?")])
+    assert general.headers["x-telconova-model"] == "qwen3.5-0.8b"
+    chat = _post(client, model="telco-chat", messages=[user("hi")])
+    assert chat.headers["x-telconova-model"] == "qwen3.5-2b"
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_cost_is_priced_from_the_register(client: TestClient, stream: bool) -> None:
+    register = client.app.state.register  # type: ignore[attr-defined]
+    model = register.model("qwen3.5-2b")
+    before = _cost("qwen3.5-2b", "telco-chat")
+    response = _post(client, model="telco-chat", messages=[user("hello there")], stream=stream)
+    assert response.status_code == 200
+    if stream:
+        usage = next(
+            json.loads(line[6:])["usage"]
+            for line in response.text.splitlines()
+            if line.startswith("data: {") and json.loads(line[6:]).get("usage")
+        )
+    else:
+        usage = response.json()["usage"]
+    expected = model.cost_eur(usage["prompt_tokens"], usage["completion_tokens"])
+    assert expected > 0
+    assert _cost("qwen3.5-2b", "telco-chat") - before == pytest.approx(expected)
+
+
+def test_blocked_request_costs_nothing(client: TestClient) -> None:
+    before = _cost("qwen3.5-2b", "telco-chat")
+    _post(client, model="telco-chat", messages=[user("How much does my manager earn?")])
+    assert _cost("qwen3.5-2b", "telco-chat") == before
+
+
+def test_register_is_exported(client: TestClient) -> None:
+    from prometheus_client import REGISTRY
+
+    labels = {
+        "version": "1",
+        "model": "qwen3.5-0.8b",
+        "tier": "external",
+        "served_model": "Qwen/Qwen3.5-0.8B",
+        "max_classification": "public",
+    }
+    assert REGISTRY.get_sample_value("model_register_info", labels) == 1
+
+
+def test_gateway_refuses_to_start_without_a_valid_register(
+    make_client: Any, tmp_path: Path
+) -> None:
+    from gateway.routing.register import RegisterError
+
+    with pytest.raises(RegisterError, match="not found"):
+        make_client(MODEL_GARDEN_PATH=str(tmp_path / "missing.yaml"))
+    broken = tmp_path / "broken.yaml"
+    broken.write_text(
+        REGISTER_FILE.read_text().replace(
+            "max_classification: public", "max_classification: customer"
+        )
+    )
+    with pytest.raises(RegisterError, match="external model may not be cleared"):
+        make_client(MODEL_GARDEN_PATH=str(broken))

@@ -4,6 +4,7 @@ import json
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -41,6 +42,9 @@ class Stack:
         return calls
 
 
+REGISTER = Path(__file__).resolve().parents[3] / "infra" / "model_garden.yaml"
+
+
 @pytest.fixture
 async def stack(fake_litellm: Any) -> AsyncIterator[Stack]:
     gateway = create_gateway(
@@ -48,6 +52,7 @@ async def stack(fake_litellm: Any) -> AsyncIterator[Stack]:
             _env_file=None,
             GATEWAY_CLIENT_KEY_HASHES={"chat-app": hash_key(KEY)},
             LITELLM_BASE_URL="http://litellm",
+            MODEL_GARDEN_PATH=str(REGISTER),
         ),
         httpx.MockTransport(fake_litellm.handler),
     )

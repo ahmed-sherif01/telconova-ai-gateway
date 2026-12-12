@@ -127,6 +127,7 @@ def test_models_dashboard_covers_llm_metrics() -> None:
         "llm_ttft_seconds_bucket",
         "llm_tokens_total",
         "llm_cost_eur_total",
+        "model_register_info",
         "circuit_state",
     ):
         assert any(metric in expr for expr in exprs), metric

@@ -22,16 +22,19 @@ from gateway.guardrails import Finding, check_block_rules
 from gateway.pipeline import has_tool_messages, last_user_text, redact_completion, redact_messages
 from gateway.ratelimit import SlidingWindowLimiter
 from gateway.routing.policy import RoutingDecision, RoutingInput, decide_tier
+from gateway.routing.register import ModelRegister, load_register
 from gateway.routing.resilience import CircuitBreaker, call_tier
 from gateway.settings import Settings
 from gateway.streaming import StreamTransformer
 from gateway.telemetry.audit import audit_guardrail, audit_routing
 from gateway.telemetry.langfuse import attach_langfuse, completion_from_sse
 from gateway.telemetry.metrics import (
+    LLM_COST,
     LLM_LATENCY,
     LLM_REQUESTS,
     LLM_TOKENS,
     LLM_TTFT,
+    MODEL_REGISTER_INFO,
     RATE_LIMITED,
     ROUTING_DECISIONS,
 )
@@ -113,17 +116,41 @@ def _has_customer_context(request: Request, body: ChatCompletionRequest) -> bool
     return bool(request.headers.get("x-customer-context", "").strip()) or bool(body.metadata)
 
 
-def _record_usage(tier: Tier, usage: dict[str, Any] | None) -> None:
+def _record_usage(
+    decision: RoutingDecision, client: str, alias: str, usage: dict[str, Any] | None
+) -> None:
+    """Count tokens and the notional cost of one call, priced from the model register."""
     if not usage:
         return
-    LLM_TOKENS.labels(tier=tier.value, type="prompt").inc(usage.get("prompt_tokens", 0))
-    LLM_TOKENS.labels(tier=tier.value, type="completion").inc(usage.get("completion_tokens", 0))
+    tier = decision.tier.value
+    prompt = int(usage.get("prompt_tokens") or 0)
+    completion = int(usage.get("completion_tokens") or 0)
+    LLM_TOKENS.labels(tier=tier, type="prompt").inc(prompt)
+    LLM_TOKENS.labels(tier=tier, type="completion").inc(completion)
+    LLM_COST.labels(client=client, tier=tier, alias=alias, model=decision.model.name).inc(
+        decision.model.cost_eur(prompt, completion)
+    )
+
+
+def _export_register(register: ModelRegister) -> None:
+    MODEL_REGISTER_INFO.clear()
+    for model in register.models:
+        MODEL_REGISTER_INFO.labels(
+            version=str(register.version),
+            model=model.name,
+            tier=model.tier.value,
+            served_model=model.served_model,
+            max_classification=model.max_classification.label,
+        ).set(1)
 
 
 def create_app(
     settings: Settings | None = None, transport: httpx.AsyncBaseTransport | None = None
 ) -> FastAPI:
     settings = settings or Settings()
+    # Fail closed: a missing or invalid register raises here and the gateway does not start.
+    register = load_register(settings.model_garden_path)
+    _export_register(register)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -137,6 +164,7 @@ def create_app(
         await app.state.upstream.aclose()
 
     app = FastAPI(title="TelcoNova policy gateway", lifespan=lifespan)
+    app.state.register = register
     limiter = SlidingWindowLimiter(settings.rate_limit_per_minute)
     breakers = {
         tier: CircuitBreaker(tier, settings.circuit_failure_threshold, settings.circuit_reset_s)
@@ -222,17 +250,26 @@ def create_app(
                 has_customer_context=_has_customer_context(request, body),
                 has_tool_messages=has_tool_messages(messages),
                 guardrail_findings=len(input_findings),
-            )
+            ),
+            register,
         )
         tier = decision.tier
         ROUTING_DECISIONS.labels(tier=tier.value, reason=decision.reason).inc()
-        audit_routing(alias=alias, tier=tier.value, reason=decision.reason)
+        audit_routing(
+            alias=alias,
+            tier=tier.value,
+            reason=decision.reason,
+            model=decision.model.name,
+            classification=decision.classification.label,
+        )
         _audit_findings(input_findings, "input", decision)
 
         span = trace.get_current_span()
         span.set_attribute("telconova.alias", alias)
         span.set_attribute("telconova.tier", tier.value)
         span.set_attribute("telconova.routing_reason", decision.reason)
+        span.set_attribute("telconova.model", decision.model.name)
+        span.set_attribute("telconova.classification", decision.classification.label)
         if settings.langfuse_enabled:
             attach_langfuse(
                 span,
@@ -244,7 +281,7 @@ def create_app(
             )
 
         upstream_body = body.model_dump(exclude_none=True, exclude=_DROP_UPSTREAM_FIELDS)
-        upstream_body["model"] = tier.value
+        upstream_body["model"] = decision.model.upstream
         upstream_body["messages"] = redacted
         if body.stream:
             upstream_body["stream_options"] = {"include_usage": True}
@@ -252,6 +289,7 @@ def create_app(
         headers = {
             "x-telconova-tier": tier.value,
             "x-telconova-routing-reason": decision.reason,
+            "x-telconova-model": decision.model.name,
             "x-telconova-guardrails": _guardrail_header(input_findings),
         }
         upstream: LiteLLMClient = app.state.upstream
@@ -287,7 +325,7 @@ def create_app(
                     completion=result.get("choices", []),
                     usage=result.get("usage"),
                 )
-            _record_usage(tier, result.get("usage"))
+            _record_usage(decision, client, alias, result.get("usage"))
             LLM_LATENCY.labels(alias=alias, tier=tier.value).observe(time.perf_counter() - started)
             LLM_REQUESTS.labels(alias=alias, tier=tier.value, client=client, status="ok").inc()
             headers["x-telconova-guardrails"] = _guardrail_header(input_findings + output_findings)
@@ -319,7 +357,7 @@ def create_app(
             finally:
                 await stream.aclose()
                 _audit_findings(transformer.findings, "output", decision)
-                _record_usage(tier, transformer.usage)
+                _record_usage(decision, client, alias, transformer.usage)
                 if settings.langfuse_enabled:
                     attach_langfuse(
                         span,

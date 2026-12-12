@@ -2145,8 +2145,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (client, tier, alias) (rate(llm_cost_eur_total[$__rate_interval]))",
-          "legendFormat": "{{client}} {{tier}} {{alias}}",
+          "expr": "sum by (client, model, alias) (rate(llm_cost_eur_total[$__rate_interval]))",
+          "legendFormat": "{{client}} {{model}} {{alias}}",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -2214,6 +2214,138 @@
         "colorMode": "background",
         "graphMode": "none",
         "textMode": "value"
+      }
+    },
+    {
+      "type": "row",
+      "id": 45,
+      "title": "Model register",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 83
+      },
+      "panels": []
+    },
+    {
+      "type": "table",
+      "id": 46,
+      "title": "Approved models (infra/model_garden.yaml)",
+      "description": "The register the gateway loaded at startup. A request goes to the first model on its alias's route that is cleared for the request's data classification.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (version, model, tier, served_model, max_classification) (model_register_info)",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "gridPos": {
+        "h": 6,
+        "w": 14,
+        "x": 0,
+        "y": 84
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value": true
+            },
+            "renameByName": {
+              "model": "Model",
+              "served_model": "Serves",
+              "tier": "Tier",
+              "max_classification": "Cleared up to",
+              "version": "Register version"
+            },
+            "indexByName": {
+              "model": 0,
+              "served_model": 1,
+              "tier": 2,
+              "max_classification": 3,
+              "version": 4
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "piechart",
+      "id": 47,
+      "title": "Notional cost by model (range)",
+      "description": "Which approved model the money went to in the selected time range.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (model) (increase(llm_cost_eur_total[$__range]))",
+          "legendFormat": "{{model}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true
+        }
+      ],
+      "gridPos": {
+        "h": 6,
+        "w": 10,
+        "x": 14,
+        "y": 84
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyEUR",
+          "decimals": 4
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "values": [
+            "value"
+          ]
+        },
+        "pieType": "donut",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
       }
     }
   ]

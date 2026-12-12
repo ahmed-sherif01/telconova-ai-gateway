@@ -68,8 +68,16 @@ test-leak-live: ## Leak tests against real vLLM (stack must be up)
 seed: ## Send the fixed demo conversations
 	uv run python scripts/seed.py
 
-load-test: ## Run the k6 load test against the running stack
-	docker run --rm -i --network host -v $(PWD)/loadtest:/scripts grafana/k6 run /scripts/chat.js
+K6_IMAGE := grafana/k6:2.4.0
+
+load-test: ## k6 load test against the running stack (PROFILE=smoke|load MIX= RATE= DURATION=)
+	@key=$$(grep -m1 '^CI_TESTS_API_KEY=' .env | cut -d= -f2-); \
+	if [ -z "$$key" ]; then echo "CI_TESTS_API_KEY missing from .env (run make env)"; exit 1; fi; \
+	mkdir -p load-test-results; \
+	docker run --rm -i --network host --user $$(id -u):$$(id -g) \
+	  -e API_KEY="$$key" -e GATEWAY_URL -e PROFILE -e MIX -e RATE -e DURATION -e MAX_TOKENS -e P95_MS \
+	  -v $(CURDIR)/loadtest:/scripts:ro -v $(CURDIR)/load-test-results:/results \
+	  $(K6_IMAGE) run --quiet /scripts/chat.js
 
 clean: ## Remove caches
 	rm -rf .pytest_cache .mypy_cache .ruff_cache .hypothesis

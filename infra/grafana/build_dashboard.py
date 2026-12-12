@@ -946,8 +946,8 @@ def build_models() -> dict[str, Any]:
             "Notional cost/s",
             [
                 target(
-                    f"sum by (client, tier, alias) (rate(llm_cost_eur_total[{RI}]))",
-                    "{{client}} {{tier}} {{alias}}",
+                    f"sum by (client, model, alias) (rate(llm_cost_eur_total[{RI}]))",
+                    "{{client}} {{model}} {{alias}}",
                 )
             ],
             (8, 75, 8, 8),
@@ -963,6 +963,68 @@ def build_models() -> dict[str, Any]:
             description="Estimated euros for the selected time range.",
             field_config={"thresholds": _GREEN, "decimals": 4},
             options=_STAT,
+        ),
+        row("Model register", 83),
+        panel(
+            "table",
+            "Approved models (infra/model_garden.yaml)",
+            [
+                target(
+                    "max by (version, model, tier, served_model, max_classification) "
+                    "(model_register_info)",
+                    ref="A",
+                    instant=True,
+                    format="table",
+                )
+            ],
+            (0, 84, 14, 6),
+            description=(
+                "The register the gateway loaded at startup. A request goes to the first model on "
+                "its alias's route that is cleared for the request's data classification."
+            ),
+            options={"showHeader": True, "cellHeight": "sm", "footer": {"show": False}},
+            transformations=[
+                {
+                    "id": "organize",
+                    "options": {
+                        "excludeByName": {"Time": True, "Value": True},
+                        "renameByName": {
+                            "model": "Model",
+                            "served_model": "Serves",
+                            "tier": "Tier",
+                            "max_classification": "Cleared up to",
+                            "version": "Register version",
+                        },
+                        "indexByName": {
+                            "model": 0,
+                            "served_model": 1,
+                            "tier": 2,
+                            "max_classification": 3,
+                            "version": 4,
+                        },
+                    },
+                }
+            ],
+        ),
+        panel(
+            "piechart",
+            "Notional cost by model (range)",
+            [
+                target(
+                    "sum by (model) (increase(llm_cost_eur_total[$__range]))",
+                    "{{model}}",
+                    instant=True,
+                )
+            ],
+            (14, 84, 10, 6),
+            unit="currencyEUR",
+            description="Which approved model the money went to in the selected time range.",
+            options={
+                "legend": {"displayMode": "table", "placement": "right", "values": ["value"]},
+                "pieType": "donut",
+                "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False},
+            },
+            field_config={"decimals": 4},
         ),
     ]
     return {

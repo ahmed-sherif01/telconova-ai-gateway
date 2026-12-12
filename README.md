@@ -21,11 +21,11 @@ flowchart LR
 | --- | --- |
 | `services/ui` | Chat with a demo customer picker. Under each reply it shows the services the request passed through, and why each decision was made. |
 | `services/orchestrator` | A LangGraph router sends each message to the billing agent, the plans agent, the general assistant, or a fixed off-topic reply. Tool calls are validated, and `customer_id` is injected from the session. |
-| `services/gateway` | An OpenAI-style API with per-client keys. Request order: block rules → redaction (phone, IBAN, card) → tier policy → LiteLLM → output scan, including on streamed replies. Writes audit logs and metrics. |
+| `services/gateway` | An OpenAI-style API with per-client keys. Request order: block rules → redaction (phone, IBAN, card) → tier policy → LiteLLM → output scan, including on streamed replies. The tier policy picks a model from the model register. Writes audit logs, metrics and a notional cost per call. |
 | `services/tools_api` | Mock `get_bill`, `get_balance`, `get_quote` and `get_credit_limit` for 3 demo customers. |
 | `services/mock_llm` | Fake OpenAI-style model servers. They can be scripted, record every request (`/_inspect`), and can simulate an outage (`/_admin/down`). |
 | `packages/common` | Request IDs, OpenTelemetry setup, JSON logging and shared schemas. |
-| `infra/` | Config for LiteLLM, Alloy, Prometheus, Loki, Tempo and Grafana. The Grafana dashboard is built in code. |
+| `infra/` | The model register (`model_garden.yaml`), and config for LiteLLM, Alloy, Prometheus, Loki, Tempo and Grafana. The Grafana dashboards are built in code. |
 
 The full design is in [docs/PLAN.md](docs/PLAN.md), and the step-by-step manual checks are in
 [docs/MANUAL_TESTS.md](docs/MANUAL_TESTS.md).
@@ -111,16 +111,14 @@ make up                                                     # first start: a few
 make test-leak-live                                         # leak tests against real models
 ```
 
-**2. vLLM on another host, a cloud GPU or Colab** (`make up-remote`). The `models` network is
+**2. vLLM on another host** (`make up-remote`, optional; the demo runs everything locally). The `models` network is
 internal on purpose, so `docker-compose.remote.yml` gives LiteLLM, and only LiteLLM, an egress
 network, and skips the local vLLM servers. Point `TRUSTED_API_BASE` and `EXTERNAL_API_BASE` in
 `.env` at the remote servers, then run `make up-remote`.
 
-> **Colab setup (placeholder).** To be filled in: the notebook that starts
-> `vllm serve <model> --api-key <key> --enable-auto-tool-choice --tool-call-parser qwen3_coder`,
-> how it is exposed (tunnel URL), and the matching `EXTERNAL_API_BASE`. Keep the trusted tier on
-> infrastructure you control: the whole point of the trusted tier is that customer data stays
-> there.
+Start the remote servers with `--enable-auto-tool-choice --tool-call-parser qwen3_coder`. Keep
+the trusted tier on infrastructure you control: the whole point of the trusted tier is that
+customer data stays there.
 
 The models must support OpenAI-style tool calling. The agents depend on it.
 
@@ -131,6 +129,7 @@ The models must support OpenAI-style tool calling. The agents depend on it.
 | `make check` | Ruff (lint and format), mypy (strict), and the unit tests | Nothing running |
 | `make test-leak` | Starts the mock stack, then sends real HTTP traffic through it. It checks each mock's `/_inspect` record to prove that phone numbers, IBANs and cards arrive masked (also inside tool results and streamed output), that customer questions never reach the external model even during a trusted outage, that salary questions reach no model, that another customer's ID is never used, and that no raw value lands in the logs or traces. | Docker |
 | `make test-leak-live` | The same suite against real vLLM, using the gateway's audit log in place of `/_inspect`. Mock-only checks are skipped. | Stack running with `make up` |
+| `make load-test` | k6 sends mixed general, customer and salary questions to the gateway and checks every response. Any customer request answered on the external tier fails the run. Reports latency per kind and time to first token per tier. See [loadtest/README.md](loadtest/README.md) for settings and measured results. | Stack running, Docker |
 
 `make hooks` installs pre-commit, which runs ruff, mypy, gitleaks and basic hygiene checks.
 
@@ -145,7 +144,7 @@ push to `main`:
 | Mypy | `mypy packages services tests` (strict) |
 | Unit tests | `pytest` (leak and live tests are excluded by default) |
 | Gitleaks | Scans the full git history and the working tree. The version is pinned to match pre-commit. |
-| Compose build and mock leak tests | Generates throwaway secrets with `scripts/gen_env.py`, validates every Compose file and overlay, builds all images, starts the mock stack and waits for it to be healthy, then runs the leak tests. On failure, the Compose logs are uploaded as an artifact. |
+| Compose build and mock leak tests | Generates throwaway secrets with `scripts/gen_env.py`, validates every Compose file and overlay, builds all images, starts the mock stack and waits for it to be healthy, then runs a k6 smoke load test and the leak tests. On failure, the Compose logs are uploaded as an artifact. |
 
 ## Secrets
 
@@ -158,6 +157,40 @@ push to `main`:
 - Gitleaks runs both in pre-commit and in CI.
 - LiteLLM message logging is off, and audit events record the type and rule of a finding,
   never the value.
+
+## Model register and cost
+
+[`infra/model_garden.yaml`](infra/model_garden.yaml) lists the approved models. Each has a tier,
+the highest data classification it may receive (`public`, `internal` or `customer`), its LiteLLM
+model group, an owner, an approval date, and a notional price per 1,000 input and output tokens.
+It also gives each public alias a route: its models in order of preference.
+
+For every request, the gateway:
+
+1. **Classifies the data.** Customer context, tool messages or a guardrail finding make it
+   `customer`. Anything else is `public`.
+2. **Takes the first model on the alias's route that is cleared for that classification.** For
+   `telco-general` the route is the external model, then the trusted one, so a public question
+   goes external and anything else stays trusted. `telco-chat` lists only the trusted model.
+
+The gateway checks the file when it starts, and **refuses to start** if it is missing or breaks a
+rule:
+
+- no external model may be cleared for `customer`
+- every alias has a route, and every route ends in a model cleared for `customer`
+- every model on a route is listed, names are unique, and prices are not negative
+
+As a second check, the upstream client still compares the tier LiteLLM says served the call with
+the tier the register chose, and rejects a mismatch.
+
+The file is mounted read-only into the gateway. After editing it, bump `version` and run
+`docker compose up -d gateway`. Responses carry the chosen model in `x-telconova-model`.
+
+**Cost:** each call adds `tokens × price` to `llm_cost_eur_total{client,tier,alias,model}`.
+The **TelcoNova models** dashboard shows cost per second, cost for the time range, cost by
+model, and the register that is loaded (`model_register_info`). The prices are notional and only
+illustrate the comparison: the trusted price stands for self-hosted GPU time, the external one for
+a third-party API.
 
 ## Assumptions
 
@@ -197,6 +230,8 @@ push to `main`:
 - Traces, logs and metrics, with one request ID across every service, and a Grafana dashboard.
 - Optional Langfuse.
 - The leak tests, against the mocks and against real vLLM.
+- A k6 load test that checks the routing of every request under load.
+- The model register driving the tier policy, with notional cost per client, alias and model.
 
 **Does not, or only partly:**
 
@@ -215,10 +250,9 @@ push to `main`:
   tools API and the gateway do authenticate their callers with service tokens and API keys.
 - **It runs on a single host with Docker Compose.** Kubernetes was out of scope.
 - **Not built yet:**
-  - the model register and cost metrics
   - Prometheus alert rules and SLOs
-  - the k6 load test (`make load-test` expects a `loadtest/` folder that does not exist yet)
-  - the Colab notebook
 - **Hardware assumptions:** the default vLLM settings fit two small Qwen models on one GPU with
   short context windows (10k tokens trusted, 4k external). Bigger models need new
-  `*_GPU_MEMORY_UTILIZATION` and `--max-model-len` values.
+  `*_GPU_MEMORY_UTILIZATION` and `--max-model-len` values. Both models also run with
+  `--max-num-seqs=2 --enforce-eager`, which caps the demo host at about 1.5 requests a second
+  before customer questions start to queue (see [loadtest/README.md](loadtest/README.md)).

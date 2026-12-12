@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -11,6 +12,7 @@ from gateway.settings import Settings
 
 CHAT_KEY = "test-chat-app-key"
 CI_KEY = "test-ci-key"
+REGISTER = Path(__file__).resolve().parents[3] / "infra" / "model_garden.yaml"
 
 
 def make_settings(**overrides: Any) -> Settings:
@@ -19,6 +21,7 @@ def make_settings(**overrides: Any) -> Settings:
         "LITELLM_BASE_URL": "http://litellm",
         "LITELLM_MASTER_KEY": "sk-test",
         "RATE_LIMIT_PER_MINUTE": 1000,
+        "MODEL_GARDEN_PATH": str(REGISTER),
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)

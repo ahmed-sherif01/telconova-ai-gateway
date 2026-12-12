@@ -24,7 +24,15 @@ def audit_guardrail(
     )
 
 
-def audit_routing(*, alias: str, tier: str, reason: str) -> None:
+def audit_routing(*, alias: str, tier: str, reason: str, model: str, classification: str) -> None:
     _audit.info(
-        "routing", extra={"event": "routing", "alias": alias, "tier": tier, "reason": reason}
+        "routing",
+        extra={
+            "event": "routing",
+            "alias": alias,
+            "tier": tier,
+            "reason": reason,
+            "model": model,
+            "classification": classification,
+        },
     )

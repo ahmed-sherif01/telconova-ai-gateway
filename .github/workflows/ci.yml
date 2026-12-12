@@ -99,6 +99,16 @@ jobs:
         run: $COMPOSE build
       - name: Start the stack with mock models
         run: $COMPOSE up -d --wait --wait-timeout 600
+      # Before the leak tests: those stop the trusted mock and use up the client's rate limit.
+      - name: k6 smoke load test (mock models)
+        run: make load-test PROFILE=smoke P95_MS=2000
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k6-summary
+          path: load-test-results/summary.json
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Leak tests (mock models)
         run: uv run pytest -m leak -o addopts="" --import-mode=importlib tests/leak -v
       - name: Collect logs

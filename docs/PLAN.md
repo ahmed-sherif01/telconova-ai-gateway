@@ -141,7 +141,7 @@ flowchart TD
   - the unit tests
   - gitleaks over the full git history and the working tree, pinned to the pre-commit version
   - a Compose build and the leak tests against the mock models. The job generates throwaway secrets, validates every Compose file, builds the images, starts the mock stack, runs the leak tests, and uploads the Compose logs if anything fails.
-- The README covers: a setup that runs on a clean machine in under 15 minutes; where vLLM plugs in, with a placeholder section for the Colab setup; the assumptions made; what works and what doesn't.
+- The README covers: a setup that runs on a clean machine in under 15 minutes; where vLLM plugs in (everything runs locally; no Colab setup); the assumptions made; what works and what doesn't.
 
 ## Platform extras
 
