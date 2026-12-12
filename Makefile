@@ -8,7 +8,7 @@ PY_PATHS     := $(wildcard packages services tests)
 
 .PHONY: help install env hooks lint format typecheck test check up up-mock up-remote up-langfuse \
         down logs build \
-        test-leak test-leak-live seed load-test clean
+        test-leak test-leak-live test-alerts seed load-test clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -64,6 +64,16 @@ test-leak: up-mock ## End-to-end leak tests against the mock models
 
 test-leak-live: ## Leak tests against real vLLM (stack must be up)
 	LEAK_MODE=live uv run pytest -m "leak or live" -o addopts="" --import-mode=importlib tests/leak
+
+PROM_IMAGE := prom/prometheus:v3.15.1
+
+test-alerts: ## Validate the Prometheus config and unit-test the alert rules (Docker)
+	docker run --rm --entrypoint /bin/sh \
+	  -v $(CURDIR)/infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro \
+	  -v $(CURDIR)/infra/prometheus/rules:/etc/prometheus/rules:ro \
+	  -v $(CURDIR)/infra/prometheus/tests:/etc/prometheus/tests:ro \
+	  $(PROM_IMAGE) -c 'promtool check config /etc/prometheus/prometheus.yml \
+	    && cd /etc/prometheus/tests && promtool test rules alerts_test.yml'
 
 seed: ## Send the fixed demo conversations
 	uv run python scripts/seed.py

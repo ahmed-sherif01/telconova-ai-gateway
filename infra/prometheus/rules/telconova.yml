@@ -1,0 +1,152 @@
+# Alert and recording rules for the TelcoNova platform. Targets and reasoning: docs/SLO.md.
+# Unit tests: infra/prometheus/tests/alerts_test.yml (`make test-alerts`).
+#
+# There is no Alertmanager in the demo, so alerts are not sent anywhere. Prometheus evaluates
+# them, and Grafana shows them on the main dashboard (Firing alerts) and under Alerting.
+
+groups:
+  # Availability SLI: share of gateway calls that did not fail. A blocked request is a correct
+  # answer (the policy worked), so it counts as good. Rate-limited requests never reach the
+  # counter. Ratios are NaN with no traffic, so the burn-rate alerts stay quiet when idle.
+  - name: telconova-slo-recording
+    rules:
+      - record: telconova:llm_error_ratio:rate5m
+        expr: |
+          sum(rate(llm_requests_total{status!~"ok|blocked"}[5m]))
+            / sum(rate(llm_requests_total[5m]))
+      - record: telconova:llm_error_ratio:rate30m
+        expr: |
+          sum(rate(llm_requests_total{status!~"ok|blocked"}[30m]))
+            / sum(rate(llm_requests_total[30m]))
+      - record: telconova:llm_error_ratio:rate1h
+        expr: |
+          sum(rate(llm_requests_total{status!~"ok|blocked"}[1h]))
+            / sum(rate(llm_requests_total[1h]))
+      - record: telconova:llm_error_ratio:rate6h
+        expr: |
+          sum(rate(llm_requests_total{status!~"ok|blocked"}[6h]))
+            / sum(rate(llm_requests_total[6h]))
+      - record: telconova:llm_latency_seconds:p95_5m
+        expr: histogram_quantile(0.95, sum by (le, tier) (rate(llm_latency_seconds_bucket[5m])))
+
+  - name: telconova-trusted-tier
+    rules:
+      - alert: TrustedModelDown
+        expr: max by (service) (probe_success{service="vllm-trusted"}) == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: >-
+            The trusted model is not answering its health check. Customer questions fail with
+            a 503 and are never sent to the external model.
+          runbook: docs/SLO.md#trustedmodeldown
+
+      - alert: TrustedCircuitOpen
+        expr: max(circuit_state{tier="trusted"}) == 2
+        for: 10s
+        labels:
+          severity: critical
+        annotations:
+          summary: >-
+            The gateway's circuit breaker for the trusted tier is open: customer questions are
+            failing fast without calling the model.
+          runbook: docs/SLO.md#trustedcircuitopen
+
+      - alert: UpstreamTierMismatch
+        expr: sum(increase(llm_requests_total{status="tier_mismatch"}[5m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: >-
+            LiteLLM answered from a different tier than the gateway chose. The gateway rejected
+            the reply, but the LiteLLM config or the model register is wrong.
+          runbook: docs/SLO.md#upstreamtiermismatch
+
+  - name: telconova-service-level
+    rules:
+      # Multi-window burn rates for a 99 % availability target (error budget 1 %).
+      # 14.4x burns 2 % of a 30-day budget in an hour; 6x burns 5 % in six hours.
+      - alert: ErrorBudgetFastBurn
+        expr: |
+          telconova:llm_error_ratio:rate5m > (14.4 * 0.01)
+            and telconova:llm_error_ratio:rate1h > (14.4 * 0.01)
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: >-
+            {{ $value | humanizePercentage }} of gateway calls failed in the last 5 minutes.
+            At this rate the month's error budget is gone in about two days.
+          runbook: docs/SLO.md#errorbudgetfastburn
+
+      - alert: ErrorBudgetSlowBurn
+        expr: |
+          telconova:llm_error_ratio:rate30m > (6 * 0.01)
+            and telconova:llm_error_ratio:rate6h > (6 * 0.01)
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            {{ $value | humanizePercentage }} of gateway calls failed in the last 30 minutes,
+            a steady drain on the error budget.
+          runbook: docs/SLO.md#errorbudgetslowburn
+
+      - alert: LLMLatencyP95High
+        expr: telconova:llm_latency_seconds:p95_5m > 4
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            p95 latency of {{ $labels.tier }} model calls is {{ $value | humanizeDuration }},
+            above the 4 s target.
+          runbook: docs/SLO.md#llmlatencyp95high
+
+      - alert: ExternalCircuitOpen
+        expr: max(circuit_state{tier="external"}) == 2
+        for: 10s
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            The circuit breaker for the external tier is open: general questions are failing.
+            Customer questions are not affected.
+          runbook: docs/SLO.md#externalcircuitopen
+
+      - alert: ServiceDown
+        expr: max by (service) (probe_success{service!="vllm-trusted"}) == 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service }} is not answering its health check."
+          runbook: docs/SLO.md#servicedown
+
+  - name: telconova-traffic
+    rules:
+      - alert: GuardrailBlockSpike
+        expr: sum(increase(guardrail_events_total{action="block"}[5m])) > 10
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            {{ $value | printf "%.0f" }} requests were blocked by guardrails in 5 minutes.
+            Someone may be probing the assistant.
+          runbook: docs/SLO.md#guardrailblockspike
+
+      # Traffic in the last two hours but none in the last 15 minutes: something upstream of the
+      # gateway stopped sending. An idle stack that never had traffic does not fire.
+      - alert: TrafficStopped
+        expr: |
+          sum(increase(llm_requests_total[15m])) == 0
+            and sum(increase(llm_requests_total[2h])) > 0
+        for: 5m
+        labels:
+          severity: info
+        annotations:
+          summary: >-
+            The gateway has had no requests for 15 minutes after earlier traffic. Expected when a
+            demo stack sits idle; on a live service, check the UI and the orchestrator.
+          runbook: docs/SLO.md#trafficstopped

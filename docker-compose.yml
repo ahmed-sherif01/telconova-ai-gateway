@@ -371,6 +371,7 @@ services:
       - --web.enable-remote-write-receiver
     volumes:
       - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/prometheus/rules:/etc/prometheus/rules:ro
       - prometheus-data:/prometheus
     # models: scrapes vLLM's /metrics. Prometheus only pulls; it relays nothing to other services.
     networks: [telemetry, models]

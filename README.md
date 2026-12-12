@@ -129,6 +129,7 @@ The models must support OpenAI-style tool calling. The agents depend on it.
 | `make check` | Ruff (lint and format), mypy (strict), and the unit tests | Nothing running |
 | `make test-leak` | Starts the mock stack, then sends real HTTP traffic through it. It checks each mock's `/_inspect` record to prove that phone numbers, IBANs and cards arrive masked (also inside tool results and streamed output), that customer questions never reach the external model even during a trusted outage, that salary questions reach no model, that another customer's ID is never used, and that no raw value lands in the logs or traces. | Docker |
 | `make test-leak-live` | The same suite against real vLLM, using the gateway's audit log in place of `/_inspect`. Mock-only checks are skipped. | Stack running with `make up` |
+| `make test-alerts` | Validates the Prometheus config and runs `promtool` unit tests for every alert rule: each must fire on its synthetic failure and stay quiet otherwise. Targets and runbooks: [docs/SLO.md](docs/SLO.md). | Docker |
 | `make load-test` | k6 sends mixed general, customer and salary questions to the gateway and checks every response. Any customer request answered on the external tier fails the run. Reports latency per kind and time to first token per tier. See [loadtest/README.md](loadtest/README.md) for settings and measured results. | Stack running, Docker |
 
 `make hooks` installs pre-commit, which runs ruff, mypy, gitleaks and basic hygiene checks.
@@ -142,7 +143,7 @@ push to `main`:
 | --- | --- |
 | Ruff | `ruff check`, `ruff format --check` |
 | Mypy | `mypy packages services tests` (strict) |
-| Unit tests | `pytest` (leak and live tests are excluded by default) |
+| Unit tests | `pytest` (leak and live tests are excluded by default), then `make test-alerts` |
 | Gitleaks | Scans the full git history and the working tree. The version is pinned to match pre-commit. |
 | Compose build and mock leak tests | Generates throwaway secrets with `scripts/gen_env.py`, validates every Compose file and overlay, builds all images, starts the mock stack and waits for it to be healthy, then runs a k6 smoke load test and the leak tests. On failure, the Compose logs are uploaded as an artifact. |
 
@@ -232,6 +233,9 @@ a third-party API.
 - The leak tests, against the mocks and against real vLLM.
 - A k6 load test that checks the routing of every request under load.
 - The model register driving the tier policy, with notional cost per client, alias and model.
+- SLOs (99 % availability, 4 s p95 per call) and Prometheus alerts with runbooks, shown on the
+  main dashboard ([docs/SLO.md](docs/SLO.md)). There is no Alertmanager, so alerts are shown,
+  not sent.
 
 **Does not, or only partly:**
 
@@ -249,8 +253,6 @@ a third-party API.
 - **There is no real authentication for end users.** The UI trusts the customer picker. The
   tools API and the gateway do authenticate their callers with service tokens and API keys.
 - **It runs on a single host with Docker Compose.** Kubernetes was out of scope.
-- **Not built yet:**
-  - Prometheus alert rules and SLOs
 - **Hardware assumptions:** the default vLLM settings fit two small Qwen models on one GPU with
   short context windows (10k tokens trusted, 4k external). Bigger models need new
   `*_GPU_MEMORY_UTILIZATION` and `--max-model-len` values. Both models also run with

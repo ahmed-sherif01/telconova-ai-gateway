@@ -111,6 +111,8 @@ does roaming mean?** and **What is my credit limit?**
 - After the third failure, the gateway's circuit breaker opens. The next question fails in about
   4 ms, because the gateway no longer tries the dead model. In Grafana, the **Circuit breaker**
   panel turns red: **open**. Allow about 15 seconds for Prometheus to pick it up.
+- Next to it, **Firing alerts** lists **TrustedCircuitOpen** (about 20 seconds after the third
+  failure) and then **TrustedModelDown** (about 50 seconds after the stop), both critical.
 
 **Rehearsal result:** four questions during the outage all failed safely. The external vLLM's
 request count stayed at 15 the whole time, so nothing fell back to it. The breaker opened on the
@@ -125,16 +127,21 @@ third failure, and the fourth failed in 4 ms instead of about 50.
   failing closed, and it was a deliberate choice."
 - "After three failures the circuit breaker opens, so we stop hammering a dead model and fail in
   milliseconds."
+- "And the alerts fire: on-call would know within half a minute. Every alert has a runbook in
+  docs/SLO.md, and the alert rules have unit tests in CI."
 
 **Bring it back.** The model takes about 2 minutes to reload (116 s in the rehearsal), so start
 it now and do step 6 while it loads:
 
 ```bash
 docker compose up -d vllm-trusted
+# If the stack was started with the debug overlay, keep its ports:
+# docker compose -f docker-compose.yml -f docker-compose.debug.yml up -d vllm-trusted
 ```
 
 After step 6, ask **What is my credit limit?**. It is answered on trusted again, and the breaker
-closes by itself on that first successful call. If it still fails, check
+closes by itself on that first successful call. Both alerts clear: TrustedModelDown once the model
+is healthy, TrustedCircuitOpen with that first answered question. If it still fails, check
 `docker compose ps vllm-trusted` and wait until it shows healthy.
 
 ## 6. One request across every service (3 min, while the trusted model reloads)

@@ -1,6 +1,25 @@
 {
   "uid": "telconova-overview",
   "title": "TelcoNova AI platform",
+  "annotations": {
+    "list": [
+      {
+        "name": "Alerts firing",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "enable": true,
+        "iconColor": "red",
+        "expr": "max by (alertname, severity) (ALERTS{alertstate=\"firing\"})",
+        "step": "15s",
+        "titleFormat": "{{alertname}}",
+        "textFormat": "{{severity}}",
+        "tagKeys": "severity",
+        "useValueForTime": false
+      }
+    ]
+  },
   "tags": [
     "telconova"
   ],
@@ -541,7 +560,7 @@
     {
       "type": "row",
       "id": 16,
-      "title": "Guardrails and resilience",
+      "title": "Guardrails, resilience and alerts",
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -574,7 +593,7 @@
       ],
       "gridPos": {
         "h": 6,
-        "w": 10,
+        "w": 6,
         "x": 0,
         "y": 36
       },
@@ -612,8 +631,8 @@
       ],
       "gridPos": {
         "h": 6,
-        "w": 8,
-        "x": 10,
+        "w": 6,
+        "x": 6,
         "y": 36
       },
       "fieldConfig": {
@@ -625,8 +644,120 @@
       "options": {}
     },
     {
-      "type": "stat",
+      "type": "table",
       "id": 19,
+      "title": "Firing alerts",
+      "description": "Alerts Prometheus is firing now. An empty table (No data) means all clear. Rules and runbooks: docs/SLO.md. There is no Alertmanager in the demo, so nothing is sent anywhere.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (alertname, severity, tier, service) (ALERTS{alertstate=\"firing\"})",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 12,
+        "y": 36
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Severity"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "critical": {
+                        "text": "critical",
+                        "color": "red"
+                      },
+                      "warning": {
+                        "text": "warning",
+                        "color": "orange"
+                      },
+                      "info": {
+                        "text": "info",
+                        "color": "blue"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": [
+          {
+            "displayName": "Severity",
+            "desc": false
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value": true
+            },
+            "renameByName": {
+              "alertname": "Alert",
+              "severity": "Severity",
+              "tier": "Tier",
+              "service": "Service"
+            },
+            "indexByName": {
+              "alertname": 0,
+              "severity": 1,
+              "tier": 2,
+              "service": 3
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "stat",
+      "id": 20,
       "title": "Circuit breaker",
       "description": "",
       "datasource": {
@@ -682,7 +813,7 @@
     },
     {
       "type": "stat",
-      "id": 20,
+      "id": 21,
       "title": "Rate-limited requests (range)",
       "description": "",
       "datasource": {
@@ -718,8 +849,8 @@
     },
     {
       "type": "row",
-      "id": 21,
-      "title": "Logs (no prompt or reply text is ever logged)",
+      "id": 22,
+      "title": "Alert history and failed requests",
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -730,8 +861,139 @@
       "panels": []
     },
     {
+      "type": "state-timeline",
+      "id": 23,
+      "title": "Alert history",
+      "description": "When each alert was firing in the selected time range. Only alerts that fired appear. The same periods are shaded on the time-series panels (Alerts firing annotation). Runbooks: docs/SLO.md.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (alertname) (ALERTS{alertstate=\"firing\", severity=\"critical\"}) * 3 or max by (alertname) (ALERTS{alertstate=\"firing\", severity=\"warning\"}) * 2 or max by (alertname) (ALERTS{alertstate=\"firing\", severity=\"info\"}) * 1",
+          "legendFormat": "{{alertname}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 43
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "3": {
+                  "text": "critical",
+                  "color": "red"
+                },
+                "2": {
+                  "text": "warning",
+                  "color": "orange"
+                },
+                "1": {
+                  "text": "info",
+                  "color": "blue"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 2
+              },
+              {
+                "color": "red",
+                "value": 3
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "never",
+        "mergeValues": true,
+        "rowHeight": 0.8,
+        "alignValue": "left",
+        "legend": {
+          "showLegend": false
+        }
+      }
+    },
+    {
       "type": "logs",
-      "id": 22,
+      "id": 24,
+      "title": "Warnings and errors (open a line, then View trace)",
+      "description": "Every warning or error from any service, such as an upstream failure or the circuit opening. Set the time range to when an alert fired, open a line and follow View trace to see that request in Tempo.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=~\".+\"} | severity_number >= 13"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 43
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true
+      }
+    },
+    {
+      "type": "row",
+      "id": 25,
+      "title": "Logs (no prompt or reply text is ever logged)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 51
+      },
+      "panels": []
+    },
+    {
+      "type": "logs",
+      "id": 26,
       "title": "Audit events: routing and guardrails",
       "description": "",
       "datasource": {
@@ -752,7 +1014,7 @@
         "h": 10,
         "w": 12,
         "x": 0,
-        "y": 43
+        "y": 52
       },
       "fieldConfig": {
         "defaults": {
@@ -768,7 +1030,7 @@
     },
     {
       "type": "logs",
-      "id": 23,
+      "id": 27,
       "title": "One request across services (set Request ID above)",
       "description": "The request ID is the trace ID. Open a log line and follow View trace into Tempo.",
       "datasource": {
@@ -789,7 +1051,7 @@
         "h": 10,
         "w": 12,
         "x": 12,
-        "y": 43
+        "y": 52
       },
       "fieldConfig": {
         "defaults": {

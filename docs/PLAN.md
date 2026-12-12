@@ -194,5 +194,5 @@ flowchart TD
 - [x] Redesign the UI for the demo: a service map with the path each reply took, and the reasons behind each step, including the gateway's tier checks
 - [x] Add the GitHub Actions CI workflow (including gitleaks) and the README (how to run, where vLLM plugs in, tests, assumptions, limits). The workflow has not run on GitHub yet.
 - [ ] Write the architecture notes in `docs/`
-- [ ] Add the platform extras: the model garden register driving the tier policy, cost metrics and panels, the outage modes and circuit breaker, the Prometheus alert rules and SLO doc, and the k6 load test (`make load-test`)
+- [x] Add the platform extras: the model garden register driving the tier policy, cost metrics and panels, the outage modes and circuit breaker, the Prometheus alert rules and SLO doc, and the k6 load test (`make load-test`)
 - [ ] Prepare the deliverables: the `make seed` traffic script, the dashboard screenshot, the slide deck outline, and the demo script for the call

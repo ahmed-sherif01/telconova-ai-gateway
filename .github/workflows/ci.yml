@@ -54,6 +54,8 @@ jobs:
           enable-cache: true
       - run: uv sync --all-packages
       - run: uv run pytest
+      - name: Prometheus config and alert rule tests
+        run: make test-alerts
 
   gitleaks:
     name: Gitleaks

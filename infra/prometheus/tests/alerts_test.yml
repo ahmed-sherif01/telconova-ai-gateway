@@ -1,0 +1,241 @@
+# Unit tests for infra/prometheus/rules/telconova.yml. Run with `make test-alerts`.
+# Each test feeds synthetic series and checks that an alert fires when it should, and only then.
+
+rule_files:
+  - ../rules/telconova.yml
+
+evaluation_interval: 10s
+
+tests:
+  # The trusted model stops answering at 20 s. TrustedModelDown waits 30 s before firing.
+  # It must not also raise the generic ServiceDown.
+  - interval: 10s
+    input_series:
+      - series: 'probe_success{job="health-models", service="vllm-trusted"}'
+        values: "1 1 0x20"
+    alert_rule_test:
+      - eval_time: 40s
+        alertname: TrustedModelDown
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: TrustedModelDown
+        exp_alerts:
+          - exp_labels: {severity: critical, service: vllm-trusted}
+            exp_annotations:
+              summary: >-
+                The trusted model is not answering its health check. Customer questions fail
+                with a 503 and are never sent to the external model.
+              runbook: docs/SLO.md#trustedmodeldown
+      - eval_time: 3m
+        alertname: ServiceDown
+        exp_alerts: []
+
+  # Breaker opens at 20 s; half-open (1) must not count as open.
+  - interval: 10s
+    input_series:
+      - series: 'circuit_state{tier="trusted"}'
+        values: "0 0 2x5 1x10"
+      - series: 'circuit_state{tier="external"}'
+        values: "0 0 2x10"
+    alert_rule_test:
+      - eval_time: 40s
+        alertname: TrustedCircuitOpen
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: >-
+                The gateway's circuit breaker for the trusted tier is open: customer questions
+                are failing fast without calling the model.
+              runbook: docs/SLO.md#trustedcircuitopen
+      - eval_time: 2m
+        alertname: TrustedCircuitOpen
+        exp_alerts: []
+      - eval_time: 40s
+        alertname: ExternalCircuitOpen
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: >-
+                The circuit breaker for the external tier is open: general questions are
+                failing. Customer questions are not affected.
+              runbook: docs/SLO.md#externalcircuitopen
+
+  # Any service other than the trusted model, down for a minute.
+  - interval: 10s
+    input_series:
+      - series: 'probe_success{job="health-app", service="loki"}'
+        values: "0x12"
+      - series: 'probe_success{job="health-app", service="gateway"}'
+        values: "1x12"
+    alert_rule_test:
+      - eval_time: 50s
+        alertname: ServiceDown
+        exp_alerts: []
+      - eval_time: 1m10s
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels: {severity: warning, service: loki}
+            exp_annotations:
+              summary: loki is not answering its health check.
+              runbook: docs/SLO.md#servicedown
+
+  # 40 healthy minutes, then half of all calls fail. Blocked calls are good, never errors.
+  - interval: 1m
+    input_series:
+      - series: 'llm_requests_total{status="ok"}'
+        values: "0+10x100"
+      - series: 'llm_requests_total{status="blocked"}'
+        values: "0+5x100"
+      - series: 'llm_requests_total{status="trusted_tier_unavailable"}'
+        values: "0x40 15+15x60"
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: ErrorBudgetFastBurn
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: ErrorBudgetFastBurn
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: >-
+                50% of gateway calls failed in the last 5 minutes. At this rate the month's
+                error budget is gone in about two days.
+              runbook: docs/SLO.md#errorbudgetfastburn
+
+  # A steady 10 % error rate: too slow for the fast burn, caught by the slow one.
+  - interval: 1m
+    input_series:
+      - series: 'llm_requests_total{status="ok"}'
+        values: "0+9x200"
+      - series: 'llm_requests_total{status="upstream_rejected"}'
+        values: "0+1x200"
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: ErrorBudgetFastBurn
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: ErrorBudgetSlowBurn
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: >-
+                10% of gateway calls failed in the last 30 minutes, a steady drain on the
+                error budget.
+              runbook: docs/SLO.md#errorbudgetslowburn
+
+  # No traffic at all: the error ratio is NaN and nothing fires.
+  - interval: 1m
+    input_series:
+      - series: 'llm_requests_total{status="ok"}'
+        values: "0x200"
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: ErrorBudgetFastBurn
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: ErrorBudgetSlowBurn
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: TrafficStopped
+        exp_alerts: []
+
+  # Trusted calls all take between 4 and 8 s; external ones under 1 s.
+  - interval: 1m
+    input_series:
+      - series: 'llm_latency_seconds_bucket{tier="trusted", le="1.0"}'
+        values: "0x20"
+      - series: 'llm_latency_seconds_bucket{tier="trusted", le="4.0"}'
+        values: "0x20"
+      - series: 'llm_latency_seconds_bucket{tier="trusted", le="8.0"}'
+        values: "0+10x20"
+      - series: 'llm_latency_seconds_bucket{tier="trusted", le="+Inf"}'
+        values: "0+10x20"
+      - series: 'llm_latency_seconds_bucket{tier="external", le="1.0"}'
+        values: "0+10x20"
+      - series: 'llm_latency_seconds_bucket{tier="external", le="4.0"}'
+        values: "0+10x20"
+      - series: 'llm_latency_seconds_bucket{tier="external", le="8.0"}'
+        values: "0+10x20"
+      - series: 'llm_latency_seconds_bucket{tier="external", le="+Inf"}'
+        values: "0+10x20"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: LLMLatencyP95High
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: LLMLatencyP95High
+        exp_alerts:
+          - exp_labels: {severity: warning, tier: trusted}
+            exp_annotations:
+              summary: >-
+                p95 latency of trusted model calls is 7.8s, above the 4 s target.
+              runbook: docs/SLO.md#llmlatencyp95high
+
+  # LiteLLM served the wrong tier once.
+  - interval: 10s
+    input_series:
+      - series: 'llm_requests_total{status="tier_mismatch"}'
+        values: "0 0 1x20"
+    alert_rule_test:
+      - eval_time: 10s
+        alertname: UpstreamTierMismatch
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: UpstreamTierMismatch
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: >-
+                LiteLLM answered from a different tier than the gateway chose. The gateway
+                rejected the reply, but the LiteLLM config or the model register is wrong.
+              runbook: docs/SLO.md#upstreamtiermismatch
+
+  # Three salary questions a minute; a single one is normal.
+  - interval: 1m
+    input_series:
+      - series: 'guardrail_events_total{type="SALARY", action="block"}'
+        values: "0+3x20"
+      - series: 'guardrail_events_total{type="IBAN", action="redact"}'
+        values: "0+50x20"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: GuardrailBlockSpike
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: >-
+                15 requests were blocked by guardrails in 5 minutes. Someone may be probing
+                the assistant.
+              runbook: docs/SLO.md#guardrailblockspike
+  - interval: 1m
+    input_series:
+      - series: 'guardrail_events_total{type="SALARY", action="block"}'
+        values: "0+1x20"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: GuardrailBlockSpike
+        exp_alerts: []
+
+  # An hour of traffic, then silence. Fires after 15 quiet minutes plus 5 of `for`, and stops
+  # once the two-hour window holds no traffic either.
+  - interval: 1m
+    input_series:
+      - series: 'llm_requests_total{status="ok"}'
+        values: "0+5x60 300x200"
+    alert_rule_test:
+      - eval_time: 1h10m
+        alertname: TrafficStopped
+        exp_alerts: []
+      - eval_time: 1h30m
+        alertname: TrafficStopped
+        exp_alerts:
+          - exp_labels: {severity: info}
+            exp_annotations:
+              summary: >-
+                The gateway has had no requests for 15 minutes after earlier traffic. Expected
+                when a demo stack sits idle; on a live service, check the UI and the
+                orchestrator.
+              runbook: docs/SLO.md#trafficstopped
+      - eval_time: 3h30m
+        alertname: TrafficStopped
+        exp_alerts: []

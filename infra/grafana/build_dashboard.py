@@ -104,6 +104,120 @@ def quantiles(metric: str, by: str, legend: str) -> list[dict[str, Any]]:
     ]
 
 
+# Shades every time-series panel while an alert fires; hover for the alert's name and severity.
+_ALERT_ANNOTATION: dict[str, Any] = {
+    "name": "Alerts firing",
+    "datasource": PROM,
+    "enable": True,
+    "iconColor": "red",
+    "expr": 'max by (alertname, severity) (ALERTS{alertstate="firing"})',
+    "step": "15s",
+    "titleFormat": "{{alertname}}",
+    "textFormat": "{{severity}}",
+    "tagKeys": "severity",
+    "useValueForTime": False,
+}
+
+# Severity as a number, so the timeline can colour it: 3 critical, 2 warning, 1 info.
+_ALERT_SEVERITY_EXPR = " or ".join(
+    f'max by (alertname) (ALERTS{{alertstate="firing", severity="{name}"}}) * {level}'
+    for name, level in (("critical", 3), ("warning", 2), ("info", 1))
+)
+
+
+def _alert_history(pos: tuple[int, int, int, int]) -> dict[str, Any]:
+    return panel(
+        "state-timeline",
+        "Alert history",
+        [target(_ALERT_SEVERITY_EXPR, "{{alertname}}")],
+        pos,
+        description=(
+            "When each alert was firing in the selected time range. Only alerts that fired "
+            "appear. The same periods are shaded on the time-series panels (Alerts firing "
+            "annotation). Runbooks: docs/SLO.md."
+        ),
+        field_config={
+            "mappings": [
+                {
+                    "type": "value",
+                    "options": {
+                        "3": {"text": "critical", "color": "red"},
+                        "2": {"text": "warning", "color": "orange"},
+                        "1": {"text": "info", "color": "blue"},
+                    },
+                }
+            ],
+            "color": {"mode": "thresholds"},
+            "thresholds": _steps(("blue", None), ("orange", 2), ("red", 3)),
+        },
+        options={
+            "showValue": "never",
+            "mergeValues": True,
+            "rowHeight": 0.8,
+            "alignValue": "left",
+            "legend": {"showLegend": False},
+        },
+    )
+
+
+def _firing_alerts(pos: tuple[int, int, int, int]) -> dict[str, Any]:
+    """Alerts Prometheus is firing now (rules: infra/prometheus/rules/telconova.yml)."""
+    severity_colors = {
+        "critical": {"text": "critical", "color": "red"},
+        "warning": {"text": "warning", "color": "orange"},
+        "info": {"text": "info", "color": "blue"},
+    }
+    return panel(
+        "table",
+        "Firing alerts",
+        [
+            target(
+                'max by (alertname, severity, tier, service) (ALERTS{alertstate="firing"})',
+                ref="A",
+                instant=True,
+                format="table",
+            )
+        ],
+        pos,
+        description=(
+            "Alerts Prometheus is firing now. An empty table (No data) means all clear. "
+            "Rules and runbooks: docs/SLO.md. There is no Alertmanager in the demo, so nothing "
+            "is sent anywhere."
+        ),
+        options={
+            "showHeader": True,
+            "cellHeight": "sm",
+            "footer": {"show": False},
+            "sortBy": [{"displayName": "Severity", "desc": False}],
+        },
+        transformations=[
+            {
+                "id": "organize",
+                "options": {
+                    "excludeByName": {"Time": True, "Value": True},
+                    "renameByName": {
+                        "alertname": "Alert",
+                        "severity": "Severity",
+                        "tier": "Tier",
+                        "service": "Service",
+                    },
+                    "indexByName": {"alertname": 0, "severity": 1, "tier": 2, "service": 3},
+                },
+            }
+        ],
+        overrides=[
+            {
+                "matcher": {"id": "byName", "options": "Severity"},
+                "properties": [
+                    {"id": "mappings", "value": [{"type": "value", "options": severity_colors}]},
+                    {"id": "custom.cellOptions", "value": {"type": "color-text"}},
+                    {"id": "custom.width", "value": 80},
+                ],
+            }
+        ],
+    )
+
+
 def build() -> dict[str, Any]:
     global _next_id
     _next_id = 0
@@ -240,7 +354,7 @@ def build() -> dict[str, Any]:
             (16, 27, 8, 8),
             unit="percentunit",
         ),
-        row("Guardrails and resilience", 35),
+        row("Guardrails, resilience and alerts", 35),
         panel(
             "stat",
             "Guardrail events (range)",
@@ -251,7 +365,7 @@ def build() -> dict[str, Any]:
                     instant=True,
                 )
             ],
-            (0, 36, 10, 6),
+            (0, 36, 6, 6),
             field_config={"decimals": 0},
             options={"textMode": "value_and_name", "colorMode": "background"},
         ),
@@ -264,8 +378,9 @@ def build() -> dict[str, Any]:
                     "{{type}} {{action}}",
                 )
             ],
-            (10, 36, 8, 6),
+            (6, 36, 6, 6),
         ),
+        _firing_alerts((12, 36, 6, 6)),
         panel(
             "stat",
             "Circuit breaker",
@@ -292,7 +407,28 @@ def build() -> dict[str, Any]:
             (18, 39, 6, 3),
             field_config={"decimals": 0},
         ),
-        row("Logs (no prompt or reply text is ever logged)", 42),
+        row("Alert history and failed requests", 42),
+        _alert_history((0, 43, 12, 8)),
+        panel(
+            "logs",
+            "Warnings and errors (open a line, then View trace)",
+            [
+                {
+                    "refId": "A",
+                    "datasource": LOKI,
+                    # OpenTelemetry severity: 13-16 warning, 17 and up error.
+                    "expr": '{service_name=~".+"} | severity_number >= 13',
+                }
+            ],
+            (12, 43, 12, 8),
+            description=(
+                "Every warning or error from any service, such as an upstream failure or the "
+                "circuit opening. Set the time range to when an alert fired, open a line and "
+                "follow View trace to see that request in Tempo."
+            ),
+            options={"showTime": True, "wrapLogMessage": True, "enableLogDetails": True},
+        ),
+        row("Logs (no prompt or reply text is ever logged)", 51),
         panel(
             "logs",
             "Audit events: routing and guardrails",
@@ -303,7 +439,7 @@ def build() -> dict[str, Any]:
                     "expr": '{service_name="gateway"} | event=~"routing|guardrail"',
                 }
             ],
-            (0, 43, 12, 10),
+            (0, 52, 12, 10),
             options={"showTime": True, "wrapLogMessage": True, "enableLogDetails": True},
         ),
         panel(
@@ -316,7 +452,7 @@ def build() -> dict[str, Any]:
                     "expr": '{service_name=~".+"} | trace_id=~"$request_id"',
                 }
             ],
-            (12, 43, 12, 10),
+            (12, 52, 12, 10),
             description=(
                 "The request ID is the trace ID. Open a log line and follow View trace into Tempo."
             ),
@@ -326,6 +462,7 @@ def build() -> dict[str, Any]:
     return {
         "uid": "telconova-overview",
         "title": "TelcoNova AI platform",
+        "annotations": {"list": [_ALERT_ANNOTATION]},
         "tags": ["telconova"],
         "timezone": "browser",
         "refresh": "10s",
