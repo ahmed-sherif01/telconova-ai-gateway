@@ -176,6 +176,8 @@ def test_steps_place_the_tool_between_the_agent_calls() -> None:
     steps = decision_steps(DEBUG, "Anna Becker (C001)")
     assert [s["tone"] for s in steps] == ["you", "trusted", "trusted", "tool", "reply"]
     assert steps[1]["title"] == "Router picked Billing agent"
+    # The whole ID, so it can be pasted into Grafana's request ID filter.
+    assert steps[0]["tags"] == ["request_id abc123"]
     assert "IBAN:redact:1" in steps[2]["tags"]
     assert any("Masked 1 IBAN" in line for line in steps[2]["why"])
 
@@ -247,6 +249,8 @@ def test_trusted_outage_explains_fail_closed() -> None:
     last = decision_steps(debug)[-1]
     assert last["tone"] == "error" and "never falls back" in last["why"][0]
     assert "down" in service_map_svg(debug)
+    assert "stopped before routing" in service_map_svg(debug)
+    assert "?" not in route_html(debug) and "Policy gateway" in route_html(debug)
 
 
 def test_explain_html_escapes_text() -> None:

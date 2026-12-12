@@ -282,7 +282,7 @@ def decision_steps(debug: dict[str, Any], customer: str | None = None) -> list[S
             "you",
             "Message received",
             [f"Signed in as {customer}. The session, not the message, decides whose account."],
-            [f"request {str(debug.get('request_id') or _NONE)[:12]}"],
+            [f"request_id {debug.get('request_id') or _NONE}"],
         )
     ]
     previous: tuple[Any, Any] | None = None
@@ -398,7 +398,10 @@ def _map_state(debug: dict[str, Any]) -> dict[str, tuple[str, str]]:
 
     return {
         "you": ("you", str(debug.get("customer_id") or "session")),
-        "orch": ("active", f"→ {AGENT_NAMES.get(route, route or '?')}"),
+        "orch": (
+            "active",
+            f"→ {AGENT_NAMES[route]}" if route in AGENT_NAMES else "stopped before routing",
+        ),
         "tools": (
             ("tool", ", ".join(dict.fromkeys(r.get("name", "?") for r in runs)))
             if runs
@@ -515,7 +518,11 @@ def _pill(text: str, tone: str = "") -> str:
 def route_html(debug: dict[str, Any]) -> str:
     """One line under the reply: the path, then tier, guardrails and time."""
     route = debug.get("route") or ""
-    hops = ["Policy gateway" if is_blocked(debug) else AGENT_NAMES.get(route, route or "?")]
+    if is_blocked(debug) or (debug.get("error") and not route):
+        # Stopped before the router chose a path: name where it stopped, not a blank route.
+        hops = ["Policy gateway"]
+    else:
+        hops = [AGENT_NAMES.get(route, route or "?")]
     for run in _tool_runs(debug):
         if run.get("status") != "rejected":
             hops.append(run.get("name", "?"))
