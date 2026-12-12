@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Gateway circuit breaker</title>
+  <style>
+    body {
+      margin: 32px auto;
+      max-width: 920px;
+      font-family: system-ui, sans-serif;
+      color: #1a1a1a;
+      background: #fff;
+      line-height: 1.4;
+    }
+    h1 { font-size: 22px; font-weight: 500; margin: 0 0 4px; }
+    .sub { margin: 0 0 16px; color: #444; }
+    .legend { display: flex; gap: 20px; margin: 0 0 12px; font-size: 14px; }
+    .swatch { display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px; }
+    svg { width: 100%; height: auto; }
+    p { max-width: 68ch; }
+  </style>
+</head>
+<body>
+  <h1>One breaker per tier</h1>
+  <p class="sub">Opens after 3 failures. Trusted and external each have their own.</p>
+  <div class="legend">
+    <span><i class="swatch" style="background:#1b7f4e"></i>Call sent</span>
+    <span><i class="swatch" style="background:#c4382b"></i>Call refused</span>
+    <span><i class="swatch" style="background:#a87b00"></i>Single probe</span>
+  </div>
+  <svg viewBox="0 0 880 370" role="img" aria-label="Closed sends a call and counts failures. Three failures open the breaker for 15 seconds. Then one probe is sent. Success returns to closed. Failure opens it again.">
+    <defs>
+      <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#555"/>
+      </marker>
+    </defs>
+
+    <text x="160" y="28" text-anchor="middle" font-size="16">Closed</text>
+    <text x="440" y="28" text-anchor="middle" font-size="16">Open</text>
+    <text x="720" y="28" text-anchor="middle" font-size="16">Half-open</text>
+
+    <g fill="#f3f3f3" stroke="#1a1a1a" stroke-width="1.5">
+      <rect x="100" y="44" width="120" height="140" rx="16"/>
+      <rect x="380" y="44" width="120" height="140" rx="16"/>
+      <rect x="660" y="44" width="120" height="140" rx="16"/>
+    </g>
+
+    <g fill="none" stroke="#777" stroke-width="1.5">
+      <line x1="160" y1="54" x2="160" y2="78"/>
+      <line x1="440" y1="54" x2="440" y2="78"/>
+      <line x1="720" y1="54" x2="720" y2="78"/>
+    </g>
+
+    <line x1="160" y1="148" x2="160" y2="78" stroke="#1b7f4e" stroke-width="3" stroke-linecap="round"/>
+    <line x1="440" y1="148" x2="484" y2="100" stroke="#c4382b" stroke-width="3" stroke-linecap="round"/>
+    <line x1="720" y1="148" x2="720" y2="78" stroke="#a87b00" stroke-width="3" stroke-linecap="round"/>
+
+    <line x1="684" y1="64" x2="684" y2="112" stroke="#777" stroke-width="1.5"/>
+    <line x1="674" y1="112" x2="694" y2="112" stroke="#777" stroke-width="1.5"/>
+
+    <g stroke-width="1.5">
+      <circle cx="160" cy="78" r="5" fill="#1b7f4e" stroke="#1b7f4e"/>
+      <circle cx="160" cy="148" r="5" fill="#1b7f4e" stroke="#1b7f4e"/>
+      <circle cx="440" cy="78" r="5" fill="#fff" stroke="#1a1a1a"/>
+      <circle cx="440" cy="148" r="5" fill="#fff" stroke="#1a1a1a"/>
+      <circle cx="720" cy="78" r="5" fill="#a87b00" stroke="#a87b00"/>
+      <circle cx="720" cy="148" r="5" fill="#a87b00" stroke="#a87b00"/>
+    </g>
+
+    <g fill="none" stroke="#777" stroke-width="1.5">
+      <circle cx="144" cy="164" r="4"/>
+      <circle cx="160" cy="164" r="4"/>
+      <circle cx="176" cy="164" r="4"/>
+    </g>
+    <g fill="#1a1a1a" stroke="#1a1a1a" stroke-width="1.5">
+      <circle cx="424" cy="164" r="4"/>
+      <circle cx="440" cy="164" r="4"/>
+      <circle cx="456" cy="164" r="4"/>
+      <circle cx="704" cy="164" r="4"/>
+      <circle cx="720" cy="164" r="4"/>
+      <circle cx="736" cy="164" r="4"/>
+    </g>
+
+    <g font-size="14" text-anchor="middle">
+      <text x="160" y="214">Calls this tier</text>
+      <text x="160" y="234">Each fail adds 1</text>
+      <text x="440" y="214">No upstream call</text>
+      <text x="440" y="234">15 s timer</text>
+      <text x="720" y="214">Probe is sent</text>
+      <text x="720" y="234">Others refused</text>
+    </g>
+
+    <g fill="#444" font-size="14" text-anchor="middle">
+      <text x="300" y="268">3 failures</text>
+      <text x="580" y="268">after 15 s</text>
+      <text x="580" y="312">probe succeeds</text>
+      <text x="580" y="350">probe fails</text>
+    </g>
+    <g fill="none" stroke="#555" stroke-width="1.5" marker-end="url(#arrow)">
+      <line x1="230" y1="278" x2="360" y2="278"/>
+      <line x1="510" y1="278" x2="640" y2="278"/>
+      <line x1="690" y1="322" x2="230" y2="322"/>
+      <line x1="690" y1="360" x2="510" y2="360"/>
+    </g>
+  </svg>
+  <p>The dots inside each breaker are the failure count. A connection error, HTTP 408, 429, or any 5xx adds one. A normal response clears the count. While the breaker is open, that tier is not called. After 15 seconds the next request is the only probe.</p>
+</body>
+</html>

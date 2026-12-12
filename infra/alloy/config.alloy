@@ -1,0 +1,138 @@
+// OpenTelemetry collector for the stack. Services send traces and logs over OTLP/HTTP.
+// Logs go to Loki. Traces go to Tempo, and are also turned into span metrics and a service
+// graph for Prometheus. The trace ID in every log line is the same ID Tempo stores.
+
+otelcol.receiver.otlp "default" {
+  http {
+    endpoint = "0.0.0.0:4318"
+  }
+
+  output {
+    logs   = [otelcol.processor.batch.default.input]
+    traces = [
+      otelcol.connector.spanmetrics.default.input,
+      otelcol.connector.servicegraph.default.input,
+      otelcol.processor.batch.traces.input,
+      // Dropped entirely unless LANGFUSE_ENABLED=true, so a stopped profile never gets a copy.
+      otelcol.processor.filter.langfuse.input,
+    ]
+  }
+}
+
+otelcol.processor.batch "default" {
+  output {
+    logs = [otelcol.exporter.otlphttp.loki.input]
+  }
+}
+
+otelcol.exporter.otlphttp "loki" {
+  client {
+    endpoint = "http://loki:3100/otlp"
+  }
+}
+
+otelcol.processor.batch "traces" {
+  output {
+    traces = [otelcol.exporter.otlphttp.tempo.input]
+  }
+}
+
+otelcol.exporter.otlphttp "tempo" {
+  client {
+    endpoint = "http://tempo:4318"
+  }
+}
+
+// Copy of the same traces for the optional Langfuse profile. The filter drops every span
+// until LANGFUSE_ENABLED=true, and the queue keeps a down Langfuse from stalling Tempo.
+otelcol.processor.filter "langfuse" {
+  error_mode = "ignore"
+
+  traces {
+    span = ["\"" + sys.env("LANGFUSE_ENABLED") + "\" != \"true\""]
+  }
+
+  output {
+    traces = [otelcol.processor.batch.langfuse.input]
+  }
+}
+
+otelcol.processor.batch "langfuse" {
+  output {
+    traces = [otelcol.exporter.otlphttp.langfuse.input]
+  }
+}
+
+otelcol.exporter.otlphttp "langfuse" {
+  client {
+    endpoint = "http://langfuse-web:3000/api/public/otel"
+
+    headers = {
+      Authorization          = sys.env("LANGFUSE_OTLP_AUTHORIZATION"),
+      "langfuse-project-id"  = sys.env("LANGFUSE_PROJECT_ID"),
+    }
+  }
+
+  retry_on_failure {
+    enabled          = true
+    initial_interval = "1s"
+    max_interval     = "15s"
+    max_elapsed_time = "30s"
+  }
+
+  sending_queue {
+    enabled          = true
+    num_consumers    = 2
+    queue_size       = 200
+    block_on_overflow = false
+  }
+}
+
+otelcol.connector.spanmetrics "default" {
+  dimension {
+    name = "http.response.status_code"
+  }
+
+  histogram {
+    unit = "s"
+
+    explicit {
+      buckets = ["10ms", "50ms", "100ms", "250ms", "500ms", "1s", "2s", "4s", "8s", "16s", "32s"]
+    }
+  }
+
+  namespace              = "traces.spanmetrics"
+  metrics_flush_interval = "15s"
+
+  output {
+    metrics = [otelcol.exporter.prometheus.default.input]
+  }
+}
+
+otelcol.connector.servicegraph "default" {
+  dimensions = ["http.request.method"]
+  // LiteLLM is not instrumented; name it from the gateway's client spans instead of "unknown".
+  virtual_node_peer_attributes = ["peer.service", "server.address", "net.peer.name"]
+  metrics_flush_interval       = "15s"
+
+  // Services export spans in 5 s batches, so the client and server halves of a call can arrive
+  // seconds apart; the 2 s default pairs many of them as "unknown".
+  store {
+    max_items = 5000
+    ttl       = "30s"
+  }
+
+  output {
+    metrics = [otelcol.exporter.prometheus.default.input]
+  }
+}
+
+otelcol.exporter.prometheus "default" {
+  forward_to = [prometheus.remote_write.default.receiver]
+}
+
+prometheus.remote_write "default" {
+  endpoint {
+    url = "http://prometheus:9090/api/v1/write"
+  }
+}

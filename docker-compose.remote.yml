@@ -1,0 +1,17 @@
+# vLLM running somewhere else (another host, a cloud GPU, a Colab tunnel) instead of on this machine.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.remote.yml up -d --build --wait
+# Set TRUSTED_API_BASE / EXTERNAL_API_BASE (and the *_MODEL and *_API_KEY values) in .env first.
+services:
+  # No local GPU servers.
+  vllm-trusted:
+    profiles: [gpu]
+  vllm-external:
+    profiles: [gpu]
+
+  # The models network is internal (no route out), so LiteLLM also joins an egress network.
+  # LiteLLM is still the only service that can reach a model; the gateway stays the only way in.
+  litellm:
+    networks: [models, egress]
+
+networks:
+  egress: {}

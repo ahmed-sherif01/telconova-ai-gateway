@@ -1,0 +1,117 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_LOCKED: "1"
+  GITLEAKS_VERSION: 8.21.2 # keep in step with .pre-commit-config.yaml
+
+jobs:
+  lint:
+    name: Ruff
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --all-packages
+      - run: uv run ruff check --output-format=github .
+      - run: uv run ruff format --check .
+
+  typecheck:
+    name: Mypy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --all-packages
+      - run: uv run mypy packages services tests
+
+  unit-tests:
+    name: Unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --all-packages
+      - run: uv run pytest
+
+  gitleaks:
+    name: Gitleaks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # scan every commit, not just the tip
+      - name: Install gitleaks
+        run: |
+          curl -sSfL -o gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          tar -xzf gitleaks.tar.gz gitleaks
+          rm gitleaks.tar.gz
+      - name: Scan history
+        run: ./gitleaks git --redact --verbose --exit-code 1 .
+      - name: Scan working tree
+        run: ./gitleaks dir --redact --verbose --exit-code 1 .
+
+  stack:
+    name: Compose build and mock leak tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      COMPOSE: docker compose -f docker-compose.yml -f docker-compose.mock.yml
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --all-packages
+      - name: Docker versions
+        run: docker version && docker compose version
+      - name: Generate throwaway secrets
+        run: uv run python scripts/gen_env.py
+      - name: Validate Compose files
+        run: |
+          $COMPOSE --profile langfuse config -q
+          docker compose -f docker-compose.yml -f docker-compose.remote.yml config -q
+          docker compose -f docker-compose.yml -f docker-compose.debug.yml config -q
+      - name: Compose build
+        run: $COMPOSE build
+      - name: Start the stack with mock models
+        run: $COMPOSE up -d --wait --wait-timeout 600
+      - name: Leak tests (mock models)
+        run: uv run pytest -m leak -o addopts="" --import-mode=importlib tests/leak -v
+      - name: Collect logs
+        if: failure()
+        run: |
+          $COMPOSE ps -a
+          $COMPOSE logs --no-color > compose.log
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: compose-logs
+          path: compose.log
+          retention-days: 7
+      - name: Stop the stack
+        if: always()
+        run: $COMPOSE --profile gpu --profile langfuse down -v --remove-orphans

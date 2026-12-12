@@ -1,0 +1,20 @@
+[project]
+name = "mock-llm"
+version = "0.1.0"
+description = "Scriptable OpenAI-compatible mock model server that records every request"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.115",
+    "telco-common",
+    "uvicorn[standard]>=0.32",
+]
+
+[tool.uv.sources]
+telco-common = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mock_llm"]

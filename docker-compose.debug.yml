@@ -1,0 +1,43 @@
+# Local debugging only: exposes internal services on 127.0.0.1 so you can curl them.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.debug.yml up -d
+services:
+  litellm:
+    networks: [models, debug]
+    ports:
+      - "127.0.0.1:4000:4000"
+
+  orchestrator:
+    ports:
+      - "127.0.0.1:8081:8000"
+
+  tools-api:
+    ports:
+      - "127.0.0.1:8090:8000"
+
+  vllm-trusted:
+    networks: [models, debug]
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  vllm-external:
+    networks: [models, debug]
+    ports:
+      - "127.0.0.1:8001:8000"
+
+  prometheus:
+    networks: [telemetry, models, debug]
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  loki:
+    networks: [telemetry, debug]
+    ports:
+      - "127.0.0.1:3100:3100"
+
+  tempo:
+    networks: [telemetry, debug]
+    ports:
+      - "127.0.0.1:3200:3200"
+
+networks:
+  debug: {}

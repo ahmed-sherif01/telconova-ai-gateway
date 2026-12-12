@@ -1,0 +1,16 @@
+[project]
+name = "ui"
+version = "0.1.0"
+description = "Streamlit chat UI: demo customer picker, streaming chat and a debug panel per message"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "httpx>=0.27",
+    "streamlit>=1.40",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ui"]

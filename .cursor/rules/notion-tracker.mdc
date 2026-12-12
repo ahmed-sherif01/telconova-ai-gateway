@@ -1,0 +1,17 @@
+---
+description: Keep the TelcoNova Notion tracker and build log current after meaningful work
+alwaysApply: true
+---
+
+# Notion tracker
+
+After a module, integration, or user-visible behavior change in this repo, update both pages in the same turn, before the final reply:
+
+- Module tracker: https://app.notion.com/p/431e3b000d3d816c9636f96d8f364433
+- Build log: https://app.notion.com/p/433e3b000d3d81f6bcbdd2022cec3b30
+
+Tick a tracker box only when that container or integration check has actually passed. In the build log, record what changed, what was verified, and what is still open, and set Last updated to today. Do not claim a live check that was not run. `make test-leak-live` stays open until it has been run.
+
+The user asked for this on 12 December 2026 and said to always update. Do it without waiting to be asked again.
+
+Skip Notion for a typo, a comment, or a question that did not change the platform.

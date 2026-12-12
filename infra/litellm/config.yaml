@@ -1,0 +1,46 @@
+# LiteLLM sees two internal model groups, one per tier. Clients never see these names:
+# the policy gateway maps the public aliases (telco-chat, telco-general) to a tier.
+#
+# To switch from the mocks to vLLM, set TRUSTED_*/EXTERNAL_* in .env (or edit api_base here).
+# There are deliberately no fallbacks: a trusted request must never be served by "external".
+model_list:
+  - model_name: trusted
+    litellm_params:
+      model: os.environ/TRUSTED_MODEL
+      api_base: os.environ/TRUSTED_API_BASE
+      api_key: os.environ/TRUSTED_API_KEY
+      timeout: 30
+      stream_timeout: 30
+    model_info:
+      id: trusted
+  - model_name: external
+    litellm_params:
+      model: os.environ/EXTERNAL_MODEL
+      api_base: os.environ/EXTERNAL_API_BASE
+      api_key: os.environ/EXTERNAL_API_KEY
+      timeout: 30
+      stream_timeout: 30
+    model_info:
+      id: external
+
+litellm_settings:
+  num_retries: 0
+  request_timeout: 30
+  drop_params: true
+  turn_off_message_logging: true
+  redact_messages_in_exceptions: true
+  json_logs: true
+
+router_settings:
+  fallbacks: []
+  context_window_fallbacks: []
+  content_policy_fallbacks: []
+  allowed_fails: 1000
+  cooldown_time: 0
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL
+  # Models are defined only in this file, never edited from the UI.
+  store_model_in_db: false
+  store_prompts_in_spend_logs: false

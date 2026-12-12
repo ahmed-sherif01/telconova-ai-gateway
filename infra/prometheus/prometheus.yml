@@ -1,0 +1,95 @@
+global:
+  scrape_interval: 10s
+  evaluation_interval: 10s
+
+scrape_configs:
+  - job_name: gateway
+    static_configs:
+      - targets: ["gateway:8000"]
+
+  # vLLM's /metrics needs no API key. The tier label replaces the long model path in model_name.
+  - job_name: vllm
+    static_configs:
+      - targets: ["vllm-trusted:8000"]
+        labels: {tier: trusted}
+      - targets: ["vllm-external:8000"]
+        labels: {tier: external}
+    metric_relabel_configs:
+      - action: labeldrop
+        regex: model_name
+
+  - job_name: alloy
+    static_configs:
+      - targets: ["alloy:12345"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # Health of every service that does not need to sit on the model network.
+  # blackbox-app is on app + telemetry, so it cannot reach LiteLLM or the models.
+  - job_name: health-app
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets: ["http://gateway:8000/healthz"]
+        labels: {service: gateway}
+      - targets: ["http://orchestrator:8000/healthz"]
+        labels: {service: orchestrator}
+      - targets: ["http://tools-api:8000/healthz"]
+        labels: {service: tools-api}
+      - targets: ["http://ui:8000/_stcore/health"]
+        labels: {service: ui}
+      - targets: ["http://alloy:12345/-/ready"]
+        labels: {service: alloy}
+      - targets: ["http://prometheus:9090/-/ready"]
+        labels: {service: prometheus}
+      - targets: ["http://loki:3100/ready"]
+        labels: {service: loki}
+      - targets: ["http://tempo:3200/ready"]
+        labels: {service: tempo}
+      - targets: ["http://grafana:3000/api/health"]
+        labels: {service: grafana}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: target
+      - target_label: __address__
+        replacement: blackbox-app:9115
+
+  # Model side only. This prober is not on the app network.
+  - job_name: health-models
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets: ["http://vllm-trusted:8000/health"]
+        labels: {service: vllm-trusted}
+      - targets: ["http://vllm-external:8000/health"]
+        labels: {service: vllm-external}
+      - targets: ["http://litellm:4000/health/liveliness"]
+        labels: {service: litellm}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: target
+      - target_label: __address__
+        replacement: blackbox-models:9115
+
+  - job_name: health-models-tcp
+    metrics_path: /probe
+    params:
+      module: [tcp_connect]
+    static_configs:
+      - targets: ["litellm-db:5432"]
+        labels: {service: litellm-db}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: target
+      - target_label: __address__
+        replacement: blackbox-models:9115

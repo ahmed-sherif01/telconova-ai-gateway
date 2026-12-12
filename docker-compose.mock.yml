@@ -1,0 +1,91 @@
+# Replaces the two vLLM servers with the scriptable mocks. The app, LiteLLM and the
+# dashboards stay as they are. Usage: docker compose -f docker-compose.yml -f docker-compose.mock.yml up -d
+services:
+  # Keep the GPU servers out of this stack. `make up` (the base file alone) still starts them.
+  vllm-trusted:
+    profiles: [gpu]
+  vllm-external:
+    profiles: [gpu]
+
+  mock-llm-trusted:
+    build:
+      context: .
+      dockerfile: docker/python-service.Dockerfile
+      args:
+        PACKAGE: mock-llm
+        MODULE: mock_llm.app
+    image: telconova/mock-llm:dev
+    environment: &mock-env
+      MOCK_TIER: trusted
+      MOCK_MODEL_NAME: mock-trusted
+      MOCK_STREAM_DELAY_S: "0"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://alloy:4318
+      OTEL_SEMCONV_STABILITY_OPT_IN: http
+    networks: [models, mock-ui]
+    ports:
+      - "127.0.0.1:8010:8000"
+    read_only: true
+    tmpfs: [/tmp]
+    healthcheck: &mock-health
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz', timeout=3)"
+    restart: unless-stopped
+
+  mock-llm-external:
+    build:
+      context: .
+      dockerfile: docker/python-service.Dockerfile
+      args:
+        PACKAGE: mock-llm
+        MODULE: mock_llm.app
+    image: telconova/mock-llm:dev
+    environment:
+      <<: *mock-env
+      MOCK_TIER: external
+      MOCK_MODEL_NAME: mock-external
+    networks: [models, mock-ui]
+    ports:
+      - "127.0.0.1:8011:8000"
+    read_only: true
+    tmpfs: [/tmp]
+    healthcheck:
+      <<: *mock-health
+    restart: unless-stopped
+
+  # The base file reads the vLLM addresses from .env. This overlay points both tiers at the mocks
+  # and never sets a fallback, so a trusted failure still cannot be served by the external mock.
+  litellm:
+    environment:
+      TRUSTED_MODEL: openai/mock-trusted
+      TRUSTED_API_BASE: http://mock-llm-trusted:8000/v1
+      TRUSTED_API_KEY: mock-trusted
+      EXTERNAL_MODEL: openai/mock-external
+      EXTERNAL_API_BASE: http://mock-llm-external:8000/v1
+      EXTERNAL_API_KEY: mock-external
+    depends_on:
+      mock-llm-trusted:
+        condition: service_healthy
+      mock-llm-external:
+        condition: service_healthy
+
+  # The leak tests call the orchestrator and the tools API from the host.
+  orchestrator:
+    ports:
+      - "127.0.0.1:8081:8000"
+
+  tools-api:
+    ports:
+      - "127.0.0.1:8090:8000"
+
+networks:
+  # models is internal, so a port only publishes if the service also joins a normal network.
+  # The orchestrator and the UI are not on this network, so they still cannot reach a model.
+  mock-ui: {}

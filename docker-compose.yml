@@ -1,0 +1,611 @@
+name: telconova
+
+x-healthcheck-defaults: &healthcheck-defaults
+  interval: 10s
+  timeout: 5s
+  retries: 6
+  start_period: 20s
+
+# Both model servers share one GPU. They run on the internal network with no internet access,
+# so weights must already be in the Hugging Face cache (see the model-download service).
+x-vllm: &vllm
+  image: vllm/vllm-openai:v0.35.0
+  ipc: host
+  environment:
+    HF_HUB_OFFLINE: "1"
+    VLLM_NO_USAGE_STATS: "1"
+  volumes:
+    - ${HF_CACHE_DIR:-${HOME}/.cache/huggingface}:/root/.cache/huggingface
+  networks: [models]
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            count: all
+            capabilities: [gpu]
+  healthcheck:
+    test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+    interval: 10s
+    timeout: 5s
+    retries: 6
+    start_period: 600s
+  restart: unless-stopped
+
+services:
+  vllm-trusted:
+    <<: *vllm
+    command:
+      - --model=${TRUSTED_HF_MODEL:-Qwen/Qwen3.5-2B}
+      - --api-key=${TRUSTED_API_KEY:?set TRUSTED_API_KEY in .env}
+      - --trust-remote-code
+      - --tensor-parallel-size=1
+      - --gpu-memory-utilization=${TRUSTED_GPU_MEMORY_UTILIZATION:-0.6}
+      - --max-num-seqs=2
+      - --enforce-eager
+      - --max-model-len=10000
+      - --enable-auto-tool-choice
+      - --tool-call-parser=qwen3_coder
+      - --reasoning-parser=qwen3
+
+  vllm-external:
+    <<: *vllm
+    command:
+      - --model=${EXTERNAL_HF_MODEL:-Qwen/Qwen3.5-0.8B}
+      - --api-key=${EXTERNAL_API_KEY:?set EXTERNAL_API_KEY in .env}
+      - --trust-remote-code
+      - --tensor-parallel-size=1
+      - --gpu-memory-utilization=${EXTERNAL_GPU_MEMORY_UTILIZATION:-0.4}
+      - --max-num-seqs=2
+      - --enforce-eager
+      - --max-model-len=4096
+      - --enable-auto-tool-choice
+      - --tool-call-parser=qwen3_coder
+      - --reasoning-parser=qwen3
+    # vLLM sizes its memory from what is free at startup, so start after trusted is up.
+    depends_on:
+      vllm-trusted:
+        condition: service_healthy
+
+  # One-off: `docker compose --profile download run --rm model-download`
+  model-download:
+    image: vllm/vllm-openai:v0.35.0
+    profiles: [download]
+    entrypoint: ["hf", "download"]
+    command: ["${TRUSTED_HF_MODEL:-Qwen/Qwen3.5-2B}", "${EXTERNAL_HF_MODEL:-Qwen/Qwen3.5-0.8B}"]
+    volumes:
+      - ${HF_CACHE_DIR:-${HOME}/.cache/huggingface}:/root/.cache/huggingface
+
+  gateway:
+    build:
+      context: .
+      dockerfile: docker/python-service.Dockerfile
+      args:
+        PACKAGE: gateway
+        MODULE: gateway.app
+    image: telconova/gateway:dev
+    # Explicit list instead of env_file: the gateway never sees model keys or other services' secrets.
+    environment:
+      GATEWAY_CLIENT_KEY_HASHES: ${GATEWAY_CLIENT_KEY_HASHES:?set GATEWAY_CLIENT_KEY_HASHES in .env}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY in .env}
+      LITELLM_BASE_URL: http://litellm:4000
+      TRUSTED_OUTAGE_MODE: ${TRUSTED_OUTAGE_MODE:-fail_fast}
+      TRUSTED_WAIT_TIMEOUT_S: ${TRUSTED_WAIT_TIMEOUT_S:-10}
+      UPSTREAM_TIMEOUT_S: ${UPSTREAM_TIMEOUT_S:-30}
+      MAX_REQUEST_BYTES: ${MAX_REQUEST_BYTES:-65536}
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-120}
+      LANGFUSE_ENABLED: ${LANGFUSE_ENABLED:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://alloy:4318
+      OTEL_SEMCONV_STABILITY_OPT_IN: http
+    networks: [app, models, telemetry]
+    ports:
+      - "127.0.0.1:8080:8000"
+    depends_on:
+      litellm:
+        condition: service_healthy
+    read_only: true
+    tmpfs: [/tmp]
+    healthcheck:
+      <<: *healthcheck-defaults
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz', timeout=3)"
+    restart: unless-stopped
+
+  ui:
+    build:
+      context: .
+      dockerfile: docker/python-service.Dockerfile
+      args:
+        PACKAGE: ui
+        MODULE: ui.app
+    image: telconova/ui:dev
+    command: ["python", "-m", "ui"]
+    environment:
+      ORCHESTRATOR_URL: http://orchestrator:8000
+      HOME: /tmp
+      STREAMLIT_SERVER_PORT: "8000"
+      STREAMLIT_SERVER_ADDRESS: 0.0.0.0
+      STREAMLIT_SERVER_HEADLESS: "true"
+      STREAMLIT_SERVER_FILE_WATCHER_TYPE: none
+      STREAMLIT_BROWSER_GATHER_USAGE_STATS: "false"
+      # A fixed address stops Streamlit looking up the host's public IP at startup.
+      STREAMLIT_BROWSER_SERVER_ADDRESS: localhost
+      STREAMLIT_BROWSER_SERVER_PORT: "8501"
+      # Theme and toolbar come from `python -m ui` (services/ui/src/ui/theme.py).
+    networks: [app]
+    # The only service meant for people: the chat at http://localhost:8501
+    ports:
+      - "127.0.0.1:8501:8000"
+    depends_on:
+      orchestrator:
+        condition: service_healthy
+    read_only: true
+    tmpfs: [/tmp]
+    healthcheck:
+      <<: *healthcheck-defaults
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/_stcore/health', timeout=3)"
+    restart: unless-stopped
+
+  orchestrator:
+    build:
+      context: .
+      dockerfile: docker/python-service.Dockerfile
+      args:
+        PACKAGE: orchestrator
+        MODULE: orchestrator.app
+    image: telconova/orchestrator:dev
+    environment:
+      GATEWAY_URL: http://gateway:8000
+      CHAT_APP_API_KEY: ${CHAT_APP_API_KEY:?set CHAT_APP_API_KEY in .env}
+      TOOLS_API_URL: http://tools-api:8000
+      TOOLS_API_TOKEN: ${TOOLS_API_TOKEN:?set TOOLS_API_TOKEN in .env}
+      HISTORY_TURNS: ${HISTORY_TURNS:-6}
+      ORCHESTRATOR_TIMEOUT_S: ${ORCHESTRATOR_TIMEOUT_S:-60}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://alloy:4318
+      OTEL_SEMCONV_STABILITY_OPT_IN: http
+    networks: [app]
+    depends_on:
+      gateway:
+        condition: service_healthy
+      tools-api:
+        condition: service_healthy
+    read_only: true
+    tmpfs: [/tmp]
+    healthcheck:
+      <<: *healthcheck-defaults
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz', timeout=3)"
+    restart: unless-stopped
+
+  # Mock billing and plans backend. Only the variables it needs, not the whole .env.
+  tools-api:
+    build:
+      context: .
+      dockerfile: docker/python-service.Dockerfile
+      args:
+        PACKAGE: tools-api
+        MODULE: tools_api.app
+    image: telconova/tools-api:dev
+    environment:
+      TOOLS_API_TOKEN: ${TOOLS_API_TOKEN:?set TOOLS_API_TOKEN in .env}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://alloy:4318
+      OTEL_SEMCONV_STABILITY_OPT_IN: http
+    networks: [app]
+    read_only: true
+    tmpfs: [/tmp]
+    healthcheck:
+      <<: *healthcheck-defaults
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz', timeout=3)"
+    restart: unless-stopped
+
+  litellm:
+    image: ghcr.io/berriai/litellm:v1.112.3
+    command: ["--config", "/app/config.yaml", "--port", "4000", "--num_workers", "1"]
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY in .env}
+      UI_USERNAME: ${UI_USERNAME:-admin}
+      UI_PASSWORD: ${UI_PASSWORD:?set UI_PASSWORD in .env}
+      TRUSTED_MODEL: ${TRUSTED_MODEL:?set TRUSTED_MODEL in .env}
+      TRUSTED_API_BASE: ${TRUSTED_API_BASE:?set TRUSTED_API_BASE in .env}
+      TRUSTED_API_KEY: ${TRUSTED_API_KEY:?set TRUSTED_API_KEY in .env}
+      EXTERNAL_MODEL: ${EXTERNAL_MODEL:?set EXTERNAL_MODEL in .env}
+      EXTERNAL_API_BASE: ${EXTERNAL_API_BASE:?set EXTERNAL_API_BASE in .env}
+      EXTERNAL_API_KEY: ${EXTERNAL_API_KEY:?set EXTERNAL_API_KEY in .env}
+      LITELLM_LOG: ${LITELLM_LOG:-INFO}
+      LITELLM_TELEMETRY: "False"
+      DATABASE_URL: postgresql://litellm:${LITELLM_DB_PASSWORD}@litellm-db:5432/litellm
+    volumes:
+      - ./infra/litellm/config.yaml:/app/config.yaml:ro
+    networks: [models]
+    depends_on:
+      litellm-db:
+        condition: service_healthy
+    read_only: true
+    tmpfs: [/tmp]
+    healthcheck:
+      <<: *healthcheck-defaults
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:4000/health/liveliness', timeout=3)"
+    restart: unless-stopped
+
+  litellm-db:
+    image: postgres:17.6-alpine
+    environment:
+      POSTGRES_DB: litellm
+      POSTGRES_USER: litellm
+      POSTGRES_PASSWORD: ${LITELLM_DB_PASSWORD:?set LITELLM_DB_PASSWORD in .env}
+    volumes:
+      - litellm-db:/var/lib/postgresql/data
+    networks: [models]
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD-SHELL", "pg_isready -U litellm -d litellm"]
+    restart: unless-stopped
+
+  # Trace store. Alloy forwards spans here; Grafana links a log line's trace ID to the trace.
+  tempo:
+    image: grafana/tempo:3.1.2
+    command: ["-target=all", "-config.file=/etc/tempo/config.yaml"]
+    volumes:
+      - ./infra/tempo/config.yaml:/etc/tempo/config.yaml:ro
+      - tempo-data:/var/tempo
+    networks: [telemetry]
+    read_only: true
+    tmpfs: [/tmp]
+    restart: unless-stopped
+
+  # Tempo's image is a single static binary: no shell, no libc, so busybox cannot run inside it.
+  # This process shares Tempo's network and is the healthcheck the other services wait on.
+  tempo-health:
+    image: busybox:1.37
+    network_mode: service:tempo
+    depends_on:
+      tempo:
+        condition: service_started
+    command: ["sleep", "infinity"]
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3200/ready"]
+    restart: unless-stopped
+
+  # OpenTelemetry collector: services push traces and logs here over OTLP/HTTP.
+  alloy:
+    image: grafana/alloy:v1.21.3
+    # Busybox builds the Basic header from the project keys. The Alloy image has no shell.
+    entrypoint: ["/hc/bin/sh", "-c"]
+    command:
+      - |
+        if [ -n "$$LANGFUSE_PUBLIC_KEY" ] && [ -n "$$LANGFUSE_SECRET_KEY" ]; then
+          export LANGFUSE_OTLP_AUTHORIZATION="Basic $$(printf '%s' "$$LANGFUSE_PUBLIC_KEY:$$LANGFUSE_SECRET_KEY" | /hc/bin/base64 | /hc/bin/tr -d '\n')"
+        else
+          export LANGFUSE_OTLP_AUTHORIZATION="Basic "
+        fi
+        exec /bin/alloy run /etc/alloy/config.alloy --storage.path=/tmp/alloy --server.http.listen-addr=0.0.0.0:12345 --disable-reporting
+    user: "10001"
+    environment:
+      # "true" forwards a copy of traces to Langfuse. Anything else drops that copy.
+      LANGFUSE_ENABLED: ${LANGFUSE_ENABLED:-false}
+      LANGFUSE_PROJECT_ID: ${LANGFUSE_PROJECT_ID:-telconova}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+    volumes:
+      - ./infra/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      # The Alloy image has no shell or wget; borrow busybox's for the healthcheck.
+      - type: image
+        source: busybox:1.37
+        target: /hc
+    networks: [app, telemetry]
+    depends_on:
+      loki:
+        condition: service_healthy
+      prometheus:
+        condition: service_healthy
+      tempo-health:
+        condition: service_healthy
+    read_only: true
+    tmpfs: [/tmp]
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "/hc/bin/wget", "-qO-", "http://localhost:12345/-/ready"]
+    restart: unless-stopped
+
+  # Probes the chat path and the observability services. Not on the model network.
+  blackbox-app:
+    image: prom/blackbox-exporter:v0.30.0-busybox
+    command: ["--config.file=/etc/blackbox/blackbox.yml"]
+    volumes:
+      - ./infra/blackbox/blackbox.yml:/etc/blackbox/blackbox.yml:ro
+    networks: [app, telemetry]
+    read_only: true
+    tmpfs: [/tmp]
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9115/metrics"]
+    restart: unless-stopped
+
+  # Probes LiteLLM, both vLLM servers and the LiteLLM database. Not on the app network.
+  blackbox-models:
+    image: prom/blackbox-exporter:v0.30.0-busybox
+    command: ["--config.file=/etc/blackbox/blackbox.yml"]
+    volumes:
+      - ./infra/blackbox/blackbox.yml:/etc/blackbox/blackbox.yml:ro
+    networks: [models, telemetry]
+    read_only: true
+    tmpfs: [/tmp]
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9115/metrics"]
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.15.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      # Alloy writes span metrics and the service graph here.
+      - --web.enable-remote-write-receiver
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    # models: scrapes vLLM's /metrics. Prometheus only pulls; it relays nothing to other services.
+    networks: [telemetry, models]
+    read_only: true
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/-/ready"]
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:3.5.5
+    command: ["-config.file=/etc/loki/config.yaml"]
+    volumes:
+      - ./infra/loki/config.yaml:/etc/loki/config.yaml:ro
+      - loki-data:/loki
+    networks: [telemetry]
+    read_only: true
+    tmpfs: [/tmp]
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "wget", "-qO-", "http://localhost:3100/ready"]
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:13.1.12
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/telconova.json
+      # No calls home and no plugin downloads at startup.
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_LOG_LEVEL: warn
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    # dashboards: a plain network so the port can be published; telemetry is internal.
+    networks: [telemetry, dashboards]
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      prometheus:
+        condition: service_healthy
+      loki:
+        condition: service_healthy
+      tempo-health:
+        condition: service_healthy
+    read_only: true
+    tmpfs: [/tmp]
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/health"]
+    restart: unless-stopped
+
+  # Optional trace UI. Off unless started with `docker compose --profile langfuse up`.
+  # Its own Postgres, ClickHouse, Redis and MinIO stay on the langfuse network.
+  # Only the web process joins telemetry, so Alloy can hand it traces and it cannot
+  # reach the app or the models. Prompts are attached by the gateway only when
+  # LANGFUSE_ENABLED=true, and only after redaction.
+  langfuse-postgres:
+    image: postgres:17.6-alpine
+    profiles: [langfuse]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${LANGFUSE_POSTGRES_PASSWORD:-langfuse-dev-only}
+      POSTGRES_DB: postgres
+    volumes:
+      - langfuse-postgres:/var/lib/postgresql/data
+    networks: [langfuse]
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+    restart: unless-stopped
+
+  langfuse-clickhouse:
+    image: clickhouse/clickhouse-server:25.8-alpine
+    profiles: [langfuse]
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:-langfuse-dev-only}
+    volumes:
+      - langfuse-clickhouse:/var/lib/clickhouse
+      - langfuse-clickhouse-logs:/var/log/clickhouse-server
+    networks: [langfuse]
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8123/ping"]
+    restart: unless-stopped
+
+  langfuse-redis:
+    image: redis:7.4.5-alpine
+    profiles: [langfuse]
+    environment:
+      REDIS_AUTH: ${LANGFUSE_REDIS_AUTH:-langfuse-dev-only}
+    command:
+      - redis-server
+      - --requirepass
+      - ${LANGFUSE_REDIS_AUTH:-langfuse-dev-only}
+      - --maxmemory-policy
+      - noeviction
+    volumes:
+      - langfuse-redis:/data
+    networks: [langfuse]
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_AUTH\" --no-auth-warning ping | grep -q PONG"]
+    restart: unless-stopped
+
+  langfuse-minio:
+    image: cgr.dev/chainguard/minio:latest
+    profiles: [langfuse]
+    entrypoint: ["sh", "-c"]
+    command: ['mkdir -p /data/langfuse && minio server --address ":9000" --console-address ":9001" /data']
+    environment:
+      MINIO_ROOT_USER: ${LANGFUSE_MINIO_USER:-minio}
+      MINIO_ROOT_PASSWORD: ${LANGFUSE_MINIO_PASSWORD:-langfuse-dev-only}
+    volumes:
+      - langfuse-minio:/data
+    networks: [langfuse]
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "mc", "ready", "local"]
+    restart: unless-stopped
+
+  langfuse-worker:
+    image: langfuse/langfuse-worker:3.227.1
+    profiles: [langfuse]
+    depends_on:
+      langfuse-postgres:
+        condition: service_healthy
+      langfuse-clickhouse:
+        condition: service_healthy
+      langfuse-redis:
+        condition: service_healthy
+      langfuse-minio:
+        condition: service_healthy
+    environment: &langfuse-env
+      NEXTAUTH_URL: http://localhost:3001
+      DATABASE_URL: postgresql://postgres:${LANGFUSE_POSTGRES_PASSWORD:-langfuse-dev-only}@langfuse-postgres:5432/postgres
+      SALT: ${LANGFUSE_SALT:-0123456789abcdef0123456789abcdef}
+      ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:-0000000000000000000000000000000000000000000000000000000000000000}
+      TELEMETRY_ENABLED: "false"
+      CLICKHOUSE_MIGRATION_URL: clickhouse://langfuse-clickhouse:9000
+      CLICKHOUSE_URL: http://langfuse-clickhouse:8123
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:-langfuse-dev-only}
+      CLICKHOUSE_CLUSTER_ENABLED: "false"
+      LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: ${LANGFUSE_MINIO_USER:-minio}
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_MINIO_PASSWORD:-langfuse-dev-only}
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://langfuse-minio:9000
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+      LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_MEDIA_UPLOAD_REGION: auto
+      LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: ${LANGFUSE_MINIO_USER:-minio}
+      LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_MINIO_PASSWORD:-langfuse-dev-only}
+      LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://langfuse-minio:9000
+      LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
+      REDIS_HOST: langfuse-redis
+      REDIS_PORT: "6379"
+      REDIS_AUTH: ${LANGFUSE_REDIS_AUTH:-langfuse-dev-only}
+      LANGFUSE_BULLMQ_SKIP_REDIS_VERSION_CHECK: "true"
+    networks: [langfuse]
+    healthcheck:
+      <<: *healthcheck-defaults
+      start_period: 40s
+      # The worker binds its health port to the container hostname, not 127.0.0.1.
+      test: ["CMD-SHELL", "wget -qO- http://$(hostname):3030/api/health"]
+    restart: unless-stopped
+
+  langfuse-web:
+    image: langfuse/langfuse:3.227.1
+    profiles: [langfuse]
+    depends_on:
+      langfuse-postgres:
+        condition: service_healthy
+      langfuse-clickhouse:
+        condition: service_healthy
+      langfuse-redis:
+        condition: service_healthy
+      langfuse-minio:
+        condition: service_healthy
+    environment:
+      <<: *langfuse-env
+      # Next.js binds to $HOSTNAME. Docker sets that to the container id, which skips 127.0.0.1.
+      HOSTNAME: 0.0.0.0
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-0123456789abcdef0123456789abcdef}
+      LANGFUSE_INIT_ORG_ID: telconova
+      LANGFUSE_INIT_ORG_NAME: TelcoNova
+      LANGFUSE_INIT_PROJECT_ID: ${LANGFUSE_PROJECT_ID:-telconova}
+      LANGFUSE_INIT_PROJECT_NAME: TelcoNova
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-telconova}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-telconova}
+      LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_USER_EMAIL:-admin@telconova.local}
+      LANGFUSE_INIT_USER_NAME: TelcoNova
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_USER_PASSWORD:-langfuse-dev-only}
+    ports:
+      - "127.0.0.1:3001:3000"
+    # langfuse and telemetry are internal, so Docker will not publish a port from them.
+    # langfuse-ui exists only so the UI can be reached on localhost.
+    networks: [langfuse, telemetry, langfuse-ui]
+    healthcheck:
+      <<: *healthcheck-defaults
+      start_period: 40s
+      retries: 12
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/public/health"]
+    restart: unless-stopped
+
+volumes:
+  litellm-db: {}
+  prometheus-data: {}
+  loki-data: {}
+  grafana-data: {}
+  tempo-data: {}
+  langfuse-postgres: {}
+  langfuse-clickhouse: {}
+  langfuse-clickhouse-logs: {}
+  langfuse-minio: {}
+  langfuse-redis: {}
+
+networks:
+  # Clients of the gateway (orchestrator, UI, tools-api) live here.
+  app: {}
+  # Only the gateway joins both sides; nothing else can reach LiteLLM or the models.
+  models:
+    internal: true
+  # Collector, metrics, logs and Grafana. The gateway joins so Prometheus can scrape it.
+  telemetry:
+    internal: true
+  dashboards: {}
+  # Langfuse's own datastores. Internal, so they have no route to the models or the internet.
+  langfuse:
+    internal: true
+  langfuse-ui: {}
