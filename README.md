@@ -89,10 +89,10 @@ The gateway turns the alias and the request into a tier (`trusted` or `external`
 reads everything from `.env`:
 
 ```dotenv
-TRUSTED_MODEL=openai/Qwen/Qwen3.5-2B          # LiteLLM provider prefix + served model name
+TRUSTED_MODEL=openai/axteam/Qwen3.5-4B-AWQ-4bit   # LiteLLM provider prefix + served model name
 TRUSTED_API_BASE=http://vllm-trusted:8000/v1
 TRUSTED_API_KEY=...                           # vLLM's --api-key
-EXTERNAL_MODEL=openai/Qwen/Qwen3.5-0.8B
+EXTERNAL_MODEL=openai/axteam/Qwen3.5-2B-AWQ-4bit
 EXTERNAL_API_BASE=http://vllm-external:8000/v1
 EXTERNAL_API_KEY=...
 ```
@@ -102,8 +102,14 @@ LiteLLM has no fallbacks configured, so a trusted request can never be served by
 model.
 
 **1. vLLM on this machine's GPU** (`make up`). The base `docker-compose.yml` runs two vLLM
-servers on one GPU, with memory split by `*_GPU_MEMORY_UTILIZATION`. They sit on an internal
-network with no internet access, so download the weights first:
+servers on one GPU: `axteam/Qwen3.5-4B-AWQ-4bit` (trusted) and `axteam/Qwen3.5-2B-AWQ-4bit`
+(external), both 4-bit AWQ. Both run text only (`--language-model-only`: the checkpoints are
+multimodal) with an fp8 KV cache (`--kv-cache-dtype=fp8`), and with thinking off by default
+(`--default-chat-template-kwargs`), because these checkpoints think by default: about 8 times the
+tokens and latency for reasoning the gateway never returns. Memory is split by
+`*_GPU_MEMORY_UTILIZATION`: 0.5 and 0.35, deliberately below 1.0 so each process has room for its
+CUDA context. They sit on an internal network with no internet access, so download the weights
+first:
 
 ```bash
 docker compose --profile download run --rm model-download   # into ~/.cache/huggingface
@@ -253,8 +259,10 @@ a third-party API.
 - **There is no real authentication for end users.** The UI trusts the customer picker. The
   tools API and the gateway do authenticate their callers with service tokens and API keys.
 - **It runs on a single host with Docker Compose.** Kubernetes was out of scope.
-- **Hardware assumptions:** the default vLLM settings fit two small Qwen models on one GPU with
-  short context windows (10k tokens trusted, 4k external). Bigger models need new
+- **Hardware assumptions:** the default vLLM settings fit two 4-bit Qwen models on one 12 GB GPU
+  with a 10k-token context window each (the fp8 KV cache holds about 42k tokens trusted and 80k
+  external). A longer request is rejected (502 `upstream_rejected`), never moved to the other tier. Bigger models need new
   `*_GPU_MEMORY_UTILIZATION` and `--max-model-len` values. Both models also run with
   `--max-num-seqs=2 --enforce-eager`, which caps the demo host at about 1.5 requests a second
-  before customer questions start to queue (see [loadtest/README.md](loadtest/README.md)).
+  before questions start to queue (see [loadtest/README.md](loadtest/README.md)). The KV cache has
+  room for more sequences, so `--max-num-seqs` is the first setting to raise.

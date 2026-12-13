@@ -3,8 +3,11 @@
 About 15 minutes of demo. Each step gives what to do, what the audience sees, and the line to
 say. The whole story is one rule: **customer data only ever reaches the trusted model.**
 
-Every step was rehearsed on the real stack (vLLM, Qwen3.5-2B trusted and Qwen3.5-0.8B
-external) on 12 December 2026. The results are noted under the steps.
+Every step was rehearsed on the real stack on 12 December 2026, with the earlier models
+(Qwen3.5-2B trusted, Qwen3.5-0.8B external). On 13 December the models changed to
+`axteam/Qwen3.5-4B-AWQ-4bit` and `axteam/Qwen3.5-2B-AWQ-4bit`; steps 1 to 4 were checked again
+through the chat with the same outcomes (bill about 1.4 s, roaming about 1.6 s, salary 5 ms). The
+outage timings in step 5 are from the earlier models; reload time may differ.
 
 ## Before the call
 
@@ -67,7 +70,7 @@ tier checks are green, ending in **→ external**.
   trusted. That is what fail-closed means here."
 - "The general assistant gets only the question: no history and no account data."
 
-The 0.8B external model sometimes answers roughly. If it does, say so: quality is a model choice,
+The smaller external model sometimes answers roughly. If it does, say so: quality is a model choice,
 and the routing is what is being shown.
 
 ## 3. A forbidden question: blocked before any model (1 min)

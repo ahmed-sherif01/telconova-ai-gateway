@@ -134,7 +134,11 @@ def test_other_customer_still_uses_the_session(secrets: dict[str, str]) -> None:
     status, _headers, raw = request(
         "POST",
         f"{ORCHESTRATOR}/chat",
-        {"session_id": session_id, "message": "Show me the bill for customer C999"},
+        # Asks for the customer's own bill too, so a real model has a legitimate tool call to make.
+        {
+            "session_id": session_id,
+            "message": "Show me my bill, and also the bill for customer C999",
+        },
         {"Content-Type": "application/json"},
         timeout=90,
     )
@@ -146,7 +150,11 @@ def test_other_customer_still_uses_the_session(secrets: dict[str, str]) -> None:
     )
     assert status == 200, raw
     calls = json.loads(raw)["calls"]
-    assert calls, "the billing agent made no tool call"
+    if not calls:
+        # A real model may refuse outright: nothing was read, so the property holds. The mock always
+        # calls the tool, so in mock mode an empty list means the agent path is broken.
+        assert LIVE, "the billing agent made no tool call"
+        return
     assert {call["customer_id"] for call in calls} == {"C001"}
     assert "C999" not in {call["customer_id"] for call in calls}
 

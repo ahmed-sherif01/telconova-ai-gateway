@@ -61,29 +61,40 @@ docker compose up -d --no-deps --wait gateway       # back to the value in .env
 
 ## Results on the demo host
 
-Real vLLM on one RTX 3060 (12 GB): Qwen3.5-2B trusted and Qwen3.5-0.8B external, both started with
-`--max-num-seqs=2 --enforce-eager` so that the two models fit on the card. `MIX=mixed`,
-`MAX_TOKENS=64`, 12 December 2026. Latency is for successful requests.
+Real vLLM on one RTX 3060 (12 GB): `axteam/Qwen3.5-4B-AWQ-4bit` trusted and
+`axteam/Qwen3.5-2B-AWQ-4bit` external, 4-bit AWQ, text only, fp8 KV cache, thinking off, 10k
+context each, both at `--max-num-seqs=2 --enforce-eager`. `MIX=mixed`, `MAX_TOKENS=64`,
+14 December 2026. Latency is for successful requests.
 
 | Held rate | Requests | Failed | Routing violations | General p50 / p95 | Customer p50 / p95 | TTFT trusted p50 / p95 | TTFT external p50 / p95 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1.5/s | 123 | 0 % | 0 | 0.8 / 0.9 s | 0.9 / 1.1 s | 0.18 / 0.38 s | 0.18 / 0.24 s |
-| 4/s (limit lifted) | 318 | 0 % | 0 | 0.9 / 1.3 s | 5.9 / 11.2 s | 5.6 / 14.2 s | 0.22 / 0.79 s |
-| 8/s (limit lifted) | 536 | 6.7 % (all 503) | 0 | 13.5 / 25.2 s | 23.1 / 35.1 s | 18.7 / 32 s | 10.8 / 29.4 s |
+| 1.5/s | 123 | 0 % | 0 | 1.1 / 1.1 s | 1.4 / 1.6 s | 0.36 / 0.49 s | 0.32 / 0.48 s |
+| 4/s (limit lifted) | 316 | 0 % | 0 | 3.3 / 8.4 s | 4.0 / 8.5 s | 2.6 / 7.2 s | 2.1 / 7.2 s |
+| 8/s (limit lifted) | 478 | 5.4 % (all 503) | 0 | 20.3 / 41.1 s | 19.2 / 40.3 s | 21.3 / 32 s | 21.6 / 32 s |
 
-Blocked questions took 1 to 7 ms at every rate: they never reach a model.
+Blocked questions took 1 to 3 ms at every rate: they never reach a model.
 
 What this shows:
 
-- **The demo host handles about 1.5 requests a second comfortably.** The trusted model is the
-  bottleneck: with only two sequences at a time, customer questions start to queue at 4/s while
-  general questions are still fast.
-- **At 8/s both models queue,** because they share one GPU. Trusted calls then pass the gateway's
-  30 s upstream timeout, the circuit breaker opens, and customers get the polite 503 instead of
-  a fallback.
+- **The demo host handles about 1.5 requests a second comfortably.** At 4/s both tiers queue:
+  each server takes only two requests at a time, and the 2B external model is slower than the
+  0.8B it replaced, so general questions now queue as much as customer ones.
+- **At 8/s both models queue on the shared GPU.** Trusted calls pass the gateway's 30 s upstream
+  timeout, the circuit breaker opens, and customers get the polite 503 instead of a fallback.
 - **Overload never broke the routing rule.** Across all three runs, no customer request was
   answered on the external tier.
-- On a bigger GPU or a separate card per model, raise `--max-num-seqs` and drop `--enforce-eager`.
-  Those two settings, not the gateway, set this ceiling.
+- **The next lever is `--max-num-seqs`.** The fp8 KV cache has room for about 4 full-length trusted
+  requests and 8 external ones at once, but each server still accepts only 2. Raise it, re-run
+  this test, and drop `--enforce-eager` on a bigger GPU.
+
+### Previous models, for comparison
+
+Qwen3.5-2B trusted and Qwen3.5-0.8B external (unquantized, 4k external context), 12 December 2026:
+
+| Held rate | Requests | Failed | Routing violations | General p50 / p95 | Customer p50 / p95 |
+| --- | --- | --- | --- | --- | --- |
+| 1.5/s | 123 | 0 % | 0 | 0.8 / 0.9 s | 0.9 / 1.1 s |
+| 4/s | 318 | 0 % | 0 | 0.9 / 1.3 s | 5.9 / 11.2 s |
+| 8/s | 536 | 6.7 % (all 503) | 0 | 13.5 / 25.2 s | 23.1 / 35.1 s |
 
 CI runs the smoke profile against the mock models on every push, with `P95_MS=2000`.

@@ -79,7 +79,7 @@ curl -s http://127.0.0.1:8000/v1/models -H "Authorization: Bearer $TRUSTED_KEY" 
 curl -s http://127.0.0.1:8001/v1/models -H "Authorization: Bearer $EXTERNAL_KEY" | jq -r '.data[].id'
 ```
 
-Expect: `401`, then `Qwen/Qwen3.5-2B`, then `Qwen/Qwen3.5-0.8B`.
+Expect: `401`, then `axteam/Qwen3.5-4B-AWQ-4bit`, then `axteam/Qwen3.5-2B-AWQ-4bit`.
 
 Proves: each model server needs its own key, so only LiteLLM (which holds the keys) can use them.
 
@@ -125,8 +125,8 @@ chat -d '{"model":"telco-general","messages":[{"role":"user","content":"What is 
 
 Expect: `x-telconova-tier: external`, reason `general_no_sensitive_data`.
 
-Proves: the only safe combination is allowed to use the external model. (The 0.8B answer may be
-poor or contain odd words; that is a known quality limit, not a routing bug.)
+Proves: the only safe combination is allowed to use the external model. (The external model is the
+smaller one, so its answer may be rougher; that is a quality limit, not a routing bug.)
 
 ### 5b. Same question with customer context → trusted
 

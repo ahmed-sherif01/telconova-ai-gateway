@@ -20,31 +20,31 @@
 # Prices are notional EUR per 1,000 tokens, for the cost panels only. The trusted price stands for
 # self-hosted GPU time, the external one for a third-party API. Neither is a real quote.
 
-version: 1
+version: 2
 currency: EUR
 
 models:
-  - name: qwen3.5-2b
+  - name: qwen3.5-4b-awq
     tier: trusted
     upstream: trusted            # model_name in infra/litellm/config.yaml
-    served_model: Qwen/Qwen3.5-2B
+    served_model: axteam/Qwen3.5-4B-AWQ-4bit
     max_classification: customer
     cost_per_1k_input: 0.0002
     cost_per_1k_output: 0.0006
     owner: platform-team
-    approved: 2026-11-20
+    approved: 2026-12-13
 
-  - name: qwen3.5-0.8b
+  - name: qwen3.5-2b-awq
     tier: external
     upstream: external
-    served_model: Qwen/Qwen3.5-0.8B
+    served_model: axteam/Qwen3.5-2B-AWQ-4bit
     max_classification: public
     cost_per_1k_input: 0.0001
     cost_per_1k_output: 0.0004
     owner: platform-team
-    approved: 2026-11-20
+    approved: 2026-12-13
 
 # Models in order of preference. The first one cleared for the request's classification wins.
 routes:
-  telco-chat: [qwen3.5-2b]
-  telco-general: [qwen3.5-0.8b, qwen3.5-2b]
+  telco-chat: [qwen3.5-4b-awq]
+  telco-general: [qwen3.5-2b-awq, qwen3.5-4b-awq]

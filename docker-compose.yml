@@ -36,33 +36,48 @@ services:
   vllm-trusted:
     <<: *vllm
     command:
-      - --model=${TRUSTED_HF_MODEL:-Qwen/Qwen3.5-2B}
+      - --model=${TRUSTED_HF_MODEL:-axteam/Qwen3.5-4B-AWQ-4bit}
       - --api-key=${TRUSTED_API_KEY:?set TRUSTED_API_KEY in .env}
       - --trust-remote-code
       - --tensor-parallel-size=1
-      - --gpu-memory-utilization=${TRUSTED_GPU_MEMORY_UTILIZATION:-0.6}
+      - --gpu-memory-utilization=${TRUSTED_GPU_MEMORY_UTILIZATION:-0.5}
       - --max-num-seqs=2
       - --enforce-eager
       - --max-model-len=10000
       - --enable-auto-tool-choice
       - --tool-call-parser=qwen3_coder
       - --reasoning-parser=qwen3
+      # Text only: the checkpoints are multimodal; this skips image and video inputs.
+      - --language-model-only
+      # fp8 KV cache: half the memory per token, so more context and sequences fit.
+      - --kv-cache-dtype=fp8
+      # These checkpoints think by default: ~8x the tokens and latency for answers the gateway
+      # never shows. A request can still opt in with chat_template_kwargs.
+      - '--default-chat-template-kwargs={"enable_thinking": false}'
 
   vllm-external:
     <<: *vllm
     command:
-      - --model=${EXTERNAL_HF_MODEL:-Qwen/Qwen3.5-0.8B}
+      - --model=${EXTERNAL_HF_MODEL:-axteam/Qwen3.5-2B-AWQ-4bit}
       - --api-key=${EXTERNAL_API_KEY:?set EXTERNAL_API_KEY in .env}
       - --trust-remote-code
       - --tensor-parallel-size=1
-      - --gpu-memory-utilization=${EXTERNAL_GPU_MEMORY_UTILIZATION:-0.4}
+      - --gpu-memory-utilization=${EXTERNAL_GPU_MEMORY_UTILIZATION:-0.35}
       - --max-num-seqs=2
       - --enforce-eager
-      - --max-model-len=4096
+      - --max-model-len=10000
       - --enable-auto-tool-choice
       - --tool-call-parser=qwen3_coder
       - --reasoning-parser=qwen3
+      # Text only: the checkpoints are multimodal; this skips image and video inputs.
+      - --language-model-only
+      # fp8 KV cache: half the memory per token, so more context and sequences fit.
+      - --kv-cache-dtype=fp8
+      # These checkpoints think by default: ~8x the tokens and latency for answers the gateway
+      # never shows. A request can still opt in with chat_template_kwargs.
+      - '--default-chat-template-kwargs={"enable_thinking": false}'
     # vLLM sizes its memory from what is free at startup, so start after trusted is up.
+    # The two shares add up to 0.85, not 1.0: each process also needs memory for its CUDA context.
     depends_on:
       vllm-trusted:
         condition: service_healthy
@@ -71,8 +86,9 @@ services:
   model-download:
     image: vllm/vllm-openai:v0.35.0
     profiles: [download]
-    entrypoint: ["hf", "download"]
-    command: ["${TRUSTED_HF_MODEL:-Qwen/Qwen3.5-2B}", "${EXTERNAL_HF_MODEL:-Qwen/Qwen3.5-0.8B}"]
+    # `hf download` takes one repository per call (a second argument is read as a file in the first).
+    entrypoint: ["sh", "-c", 'for m in "$$@"; do hf download "$$m" || exit 1; done', "download"]
+    command: ["${TRUSTED_HF_MODEL:-axteam/Qwen3.5-4B-AWQ-4bit}", "${EXTERNAL_HF_MODEL:-axteam/Qwen3.5-2B-AWQ-4bit}"]
     volumes:
       - ${HF_CACHE_DIR:-${HOME}/.cache/huggingface}:/root/.cache/huggingface
 

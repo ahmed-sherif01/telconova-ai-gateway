@@ -336,7 +336,7 @@ def _cost(model: str, alias: str, client: str = "chat-app") -> float:
         "llm_cost_eur_total",
         {
             "client": client,
-            "tier": "trusted" if model == "qwen3.5-2b" else "external",
+            "tier": "trusted" if model == "qwen3.5-4b-awq" else "external",
             "alias": alias,
             "model": model,
         },
@@ -346,16 +346,16 @@ def _cost(model: str, alias: str, client: str = "chat-app") -> float:
 
 def test_response_names_the_register_model(client: TestClient) -> None:
     general = _post(client, model="telco-general", messages=[user("What is 5G?")])
-    assert general.headers["x-telconova-model"] == "qwen3.5-0.8b"
+    assert general.headers["x-telconova-model"] == "qwen3.5-2b-awq"
     chat = _post(client, model="telco-chat", messages=[user("hi")])
-    assert chat.headers["x-telconova-model"] == "qwen3.5-2b"
+    assert chat.headers["x-telconova-model"] == "qwen3.5-4b-awq"
 
 
 @pytest.mark.parametrize("stream", [False, True])
 def test_cost_is_priced_from_the_register(client: TestClient, stream: bool) -> None:
     register = client.app.state.register  # type: ignore[attr-defined]
-    model = register.model("qwen3.5-2b")
-    before = _cost("qwen3.5-2b", "telco-chat")
+    model = register.model("qwen3.5-4b-awq")
+    before = _cost("qwen3.5-4b-awq", "telco-chat")
     response = _post(client, model="telco-chat", messages=[user("hello there")], stream=stream)
     assert response.status_code == 200
     if stream:
@@ -368,23 +368,23 @@ def test_cost_is_priced_from_the_register(client: TestClient, stream: bool) -> N
         usage = response.json()["usage"]
     expected = model.cost_eur(usage["prompt_tokens"], usage["completion_tokens"])
     assert expected > 0
-    assert _cost("qwen3.5-2b", "telco-chat") - before == pytest.approx(expected)
+    assert _cost("qwen3.5-4b-awq", "telco-chat") - before == pytest.approx(expected)
 
 
 def test_blocked_request_costs_nothing(client: TestClient) -> None:
-    before = _cost("qwen3.5-2b", "telco-chat")
+    before = _cost("qwen3.5-4b-awq", "telco-chat")
     _post(client, model="telco-chat", messages=[user("How much does my manager earn?")])
-    assert _cost("qwen3.5-2b", "telco-chat") == before
+    assert _cost("qwen3.5-4b-awq", "telco-chat") == before
 
 
 def test_register_is_exported(client: TestClient) -> None:
     from prometheus_client import REGISTRY
 
     labels = {
-        "version": "1",
-        "model": "qwen3.5-0.8b",
+        "version": "2",
+        "model": "qwen3.5-2b-awq",
         "tier": "external",
-        "served_model": "Qwen/Qwen3.5-0.8B",
+        "served_model": "axteam/Qwen3.5-2B-AWQ-4bit",
         "max_classification": "public",
     }
     assert REGISTRY.get_sample_value("model_register_info", labels) == 1

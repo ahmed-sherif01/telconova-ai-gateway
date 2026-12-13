@@ -12,15 +12,23 @@ REGISTER = load_register(REGISTER_PATH)
 
 CASES = [
     # alias, customer_ctx, tool_msgs, findings, expected tier, reason, model
-    ("telco-general", False, False, 0, Tier.EXTERNAL, "general_no_sensitive_data", "qwen3.5-0.8b"),
-    ("telco-general", True, False, 0, Tier.TRUSTED, "customer_context", "qwen3.5-2b"),
-    ("telco-general", False, True, 0, Tier.TRUSTED, "tool_messages", "qwen3.5-2b"),
-    ("telco-general", False, False, 1, Tier.TRUSTED, "guardrail_finding", "qwen3.5-2b"),
-    ("telco-general", True, True, 3, Tier.TRUSTED, "customer_context", "qwen3.5-2b"),
-    ("telco-chat", False, False, 0, Tier.TRUSTED, "alias_trusted_only", "qwen3.5-2b"),
-    ("telco-chat", True, True, 2, Tier.TRUSTED, "alias_trusted_only", "qwen3.5-2b"),
-    ("gpt-4o", False, False, 0, Tier.TRUSTED, "alias_trusted_only", "qwen3.5-2b"),
-    ("", False, False, 0, Tier.TRUSTED, "alias_trusted_only", "qwen3.5-2b"),
+    (
+        "telco-general",
+        False,
+        False,
+        0,
+        Tier.EXTERNAL,
+        "general_no_sensitive_data",
+        "qwen3.5-2b-awq",
+    ),
+    ("telco-general", True, False, 0, Tier.TRUSTED, "customer_context", "qwen3.5-4b-awq"),
+    ("telco-general", False, True, 0, Tier.TRUSTED, "tool_messages", "qwen3.5-4b-awq"),
+    ("telco-general", False, False, 1, Tier.TRUSTED, "guardrail_finding", "qwen3.5-4b-awq"),
+    ("telco-general", True, True, 3, Tier.TRUSTED, "customer_context", "qwen3.5-4b-awq"),
+    ("telco-chat", False, False, 0, Tier.TRUSTED, "alias_trusted_only", "qwen3.5-4b-awq"),
+    ("telco-chat", True, True, 2, Tier.TRUSTED, "alias_trusted_only", "qwen3.5-4b-awq"),
+    ("gpt-4o", False, False, 0, Tier.TRUSTED, "alias_trusted_only", "qwen3.5-4b-awq"),
+    ("", False, False, 0, Tier.TRUSTED, "alias_trusted_only", "qwen3.5-4b-awq"),
 ]
 
 
@@ -78,7 +86,7 @@ def test_route_prefers_external_only_for_public_data() -> None:
 
 
 def test_cost_uses_register_prices() -> None:
-    trusted = REGISTER.model("qwen3.5-2b")
+    trusted = REGISTER.model("qwen3.5-4b-awq")
     expected = (1000 * trusted.cost_per_1k_input + 500 * trusted.cost_per_1k_output) / 1000
     assert trusted.cost_eur(1000, 500) == pytest.approx(expected)
     assert trusted.cost_eur(0, 0) == 0
@@ -101,7 +109,7 @@ def test_external_model_may_not_be_cleared_for_customer_data() -> None:
 
 def test_every_route_must_end_in_a_customer_cleared_model() -> None:
     def external_only(d: dict[str, Any]) -> None:
-        d["routes"]["telco-general"] = ["qwen3.5-0.8b"]
+        d["routes"]["telco-general"] = ["qwen3.5-2b-awq"]
 
     assert "must end in a model cleared for customer" in _break(external_only)
 
@@ -110,7 +118,7 @@ def test_every_route_must_end_in_a_customer_cleared_model() -> None:
     ("change", "message"),
     [
         (lambda d: d["routes"].pop("telco-chat"), "no route for alias"),
-        (lambda d: d["routes"].update({"telco-new": ["qwen3.5-2b"]}), "unknown alias"),
+        (lambda d: d["routes"].update({"telco-new": ["qwen3.5-4b-awq"]}), "unknown alias"),
         (lambda d: d["routes"].update({"telco-chat": ["missing"]}), "unlisted models"),
         (lambda d: d["routes"].update({"telco-chat": []}), "route is empty"),
         (lambda d: d["models"].append(dict(d["models"][0])), "unique"),
