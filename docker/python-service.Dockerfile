@@ -33,4 +33,7 @@ WORKDIR /app
 COPY --from=builder --chown=app:app /app/.venv /app/.venv
 USER app
 EXPOSE 8000
-CMD ["sh", "-c", "exec uvicorn --factory \"${APP_MODULE}:build\" --host 0.0.0.0 --port 8000 --no-access-log"]
+# Keep idle connections open longer than any client reuses them (httpx and k6 both reuse for up
+# to about 5 s). With uvicorn's default of 5 s, a client can send on a connection the server is
+# closing at that moment and get EOF instead of a response.
+CMD ["sh", "-c", "exec uvicorn --factory \"${APP_MODULE}:build\" --host 0.0.0.0 --port 8000 --no-access-log --timeout-keep-alive 75"]

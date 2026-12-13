@@ -310,7 +310,11 @@ services:
 
   # OpenTelemetry collector: services push traces and logs here over OTLP/HTTP.
   alloy:
-    image: grafana/alloy:v1.21.3
+    # Alloy with busybox's sh, wget, base64 and tr baked in at /hc (see docker/alloy.Dockerfile).
+    build:
+      context: ./docker
+      dockerfile: alloy.Dockerfile
+    image: telconova/alloy:v1.21.3
     # Busybox builds the Basic header from the project keys. The Alloy image has no shell.
     entrypoint: ["/hc/bin/sh", "-c"]
     command:
@@ -330,10 +334,6 @@ services:
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
     volumes:
       - ./infra/alloy/config.alloy:/etc/alloy/config.alloy:ro
-      # The Alloy image has no shell or wget; borrow busybox's for the healthcheck.
-      - type: image
-        source: busybox:1.37
-        target: /hc
     networks: [app, telemetry]
     depends_on:
       loki:
