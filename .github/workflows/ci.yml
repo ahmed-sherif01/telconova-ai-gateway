@@ -127,3 +127,52 @@ jobs:
       - name: Stop the stack
         if: always()
         run: $COMPOSE --profile gpu --profile langfuse down -v --remove-orphans
+
+  helm:
+    name: Helm charts and kind smoke test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      # helm, helmfile, kubectl, kind and kubeconform at the versions pinned in mise.toml.
+      - uses: jdx/mise-action@v2
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --all-packages
+      - name: Lint the charts and validate the rendered manifests
+        run: make k8s-lint
+      - name: Generate throwaway secrets
+        run: uv run python scripts/gen_env.py
+      # The runner's disk is mostly full of preinstalled SDKs; the images would not fit otherwise.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Create a kind cluster
+        run: kind create cluster --wait 180s
+      - name: Build the images and load them into kind
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.mock.yml build gateway orchestrator tools-api ui mock-llm-trusted
+          for image in gateway orchestrator tools-api ui mock-llm; do kind load docker-image telconova/$image:dev; done
+          # kind keeps its own copy; drop the runner's images and build cache to free the disk.
+          docker image rm telconova/gateway:dev telconova/orchestrator:dev telconova/tools-api:dev telconova/ui:dev telconova/mock-llm:dev
+          docker builder prune -af
+          df -h /
+      # The runner's kind node cannot schedule the observability stack and the app together.
+      # The ci environment installs the app and the mock models only. Trace checks stay on
+      # the Compose job above.
+      - name: Install the app and mock models
+        run: |
+          make k8s-secrets
+          make k8s-sync K8S_ENV=ci
+      - name: Leak tests against the cluster
+        run: make k8s-test-leak
+      - name: Diagnostics
+        if: failure()
+        run: |
+          kubectl get pods -A -o wide
+          kubectl get events -A --sort-by=.lastTimestamp | tail -60
+          for ns in telconova-app telconova-models telconova-observability; do
+            kubectl -n $ns logs --selector app.kubernetes.io/part-of=telconova --all-containers --prefix --tail=50 || true
+          done

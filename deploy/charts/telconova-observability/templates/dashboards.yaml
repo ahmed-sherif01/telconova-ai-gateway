@@ -1,0 +1,16 @@
+{{- range $name, $json := .Values.dashboards }}
+# Picked up by the Grafana sidecar (label grafana_dashboard).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dashboard-{{ $name | trimSuffix ".json" }}
+  labels:
+    {{- include "telconova.labels" $ | nindent 4 }}
+    grafana_dashboard: "1"
+  annotations:
+    grafana_folder: TelcoNova
+data:
+  {{ $name }}: |
+    {{- $json | nindent 4 }}
+---
+{{- end }}

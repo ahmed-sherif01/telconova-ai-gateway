@@ -1,0 +1,13 @@
+{{ include "telconova.workload" (dict
+  "root" . "name" "ui" "component" "chat-ui" "cfg" .Values.ui "health" "/_stcore/health"
+  "command" (list "python" "-m" "ui")
+  "env" (list
+    (dict "name" "ORCHESTRATOR_URL" "value" "http://orchestrator:8000")
+    (dict "name" "HOME" "value" "/tmp")
+    (dict "name" "STREAMLIT_SERVER_PORT" "value" "8000")
+    (dict "name" "STREAMLIT_SERVER_ADDRESS" "value" "0.0.0.0")
+    (dict "name" "STREAMLIT_SERVER_HEADLESS" "value" "true")
+    (dict "name" "STREAMLIT_SERVER_FILE_WATCHER_TYPE" "value" "none")
+    (dict "name" "STREAMLIT_BROWSER_GATHER_USAGE_STATS" "value" "false")
+    (dict "name" "STREAMLIT_BROWSER_SERVER_ADDRESS" "value" .Values.ingress.chatHost))
+) }}

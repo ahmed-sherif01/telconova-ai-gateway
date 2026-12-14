@@ -1,0 +1,11 @@
+{{- if .Values.ruleGroups }}
+# The same rules as infra/prometheus/rules/telconova.yml (unit-tested with promtool).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: telconova
+  labels: {{- include "telconova.labels" . | nindent 4 }}
+spec:
+  groups:
+    {{- toYaml .Values.ruleGroups | nindent 4 }}
+{{- end }}

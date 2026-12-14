@@ -1,0 +1,28 @@
+# Grafana Alloy as the OTLP collector, with the same config file as Docker Compose
+# (infra/alloy/config.alloy). Only the backend addresses differ, passed as environment variables.
+controller:
+  type: deployment
+  replicas: 1
+alloy:
+  configMap:
+    create: true
+    content: |
+{{ readFile "../../infra/alloy/config.alloy" | indent 6 }}
+  extraEnv:
+    - {name: LOKI_OTLP_URL, value: "http://loki.telconova-observability.svc.cluster.local:3100/otlp"}
+    - {name: TEMPO_OTLP_URL, value: "http://tempo.telconova-observability.svc.cluster.local:4318"}
+    - {name: PROMETHEUS_WRITE_URL, value: "http://kube-prometheus-stack-prometheus.telconova-observability.svc.cluster.local:9090/api/v1/write"}
+    - {name: LANGFUSE_ENABLED, value: "false"}
+    - {name: LANGFUSE_OTLP_AUTHORIZATION, value: ""}
+    - {name: LANGFUSE_PROJECT_ID, value: ""}
+  extraPorts:
+    - {name: otlp-http, port: 4318, targetPort: 4318, protocol: TCP}
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: false
+    capabilities: {drop: [ALL]}
+serviceMonitor:
+  enabled: true

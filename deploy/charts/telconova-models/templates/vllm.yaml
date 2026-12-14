@@ -1,0 +1,129 @@
+{{- if eq .Values.mode "vllm" }}
+{{- $v := .Values.vllm }}
+{{- range $tier := list "trusted" "external" }}
+{{- $name := printf "vllm-%s" $tier }}
+{{- $cfg := index $v $tier }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "telconova.labels" $ | nindent 4 }}
+    {{- include "telconova.selector" (dict "name" $name) | nindent 4 }}
+    app.kubernetes.io/component: model-server
+    telconova.io/tier: {{ $tier }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  # One GPU, no room for a second copy during a rollout.
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "telconova.selector" (dict "name" $name) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "telconova.labels" $ | nindent 8 }}
+        {{- include "telconova.selector" (dict "name" $name) | nindent 8 }}
+        app.kubernetes.io/component: model-server
+        telconova.io/tier: {{ $tier }}
+    spec:
+      serviceAccountName: telconova-models
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      {{- if eq $tier "external" }}
+      # vLLM sizes its memory from what is free at startup: start after the trusted server is up.
+      initContainers:
+        - name: wait-for-trusted
+          image: {{ $v.image }}
+          imagePullPolicy: IfNotPresent
+          command: [python3, -c, "import time, urllib.request\nwhile True:\n    try:\n        urllib.request.urlopen('http://vllm-trusted:8000/health', timeout=3); break\n    except Exception:\n        time.sleep(5)"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+      {{- end }}
+      containers:
+        - name: vllm
+          image: {{ $v.image }}
+          # make k8s-images copies the host's image into minikube; never pull it when it is there.
+          imagePullPolicy: IfNotPresent
+          args:
+            - --model={{ $cfg.model }}
+            - --gpu-memory-utilization={{ $cfg.gpuMemoryUtilization }}
+            - --max-model-len={{ $v.common.maxModelLen }}
+            - --max-num-seqs={{ $v.common.maxNumSeqs }}
+            - --tensor-parallel-size=1
+            {{- range $v.common.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          env:
+            - {name: HF_HUB_OFFLINE, value: "1"}
+            - {name: VLLM_NO_USAGE_STATS, value: "1"}
+            - name: VLLM_API_KEY
+              valueFrom: {secretKeyRef: {name: {{ $v.secretName }}, key: {{ upper $tier }}_API_KEY}}
+          ports: [{name: http, containerPort: 8000}]
+          # Loading weights and warming up takes one to two minutes.
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources: {{- toYaml $v.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: hf-cache, mountPath: /root/.cache/huggingface, readOnly: true}
+            - {name: shm, mountPath: /dev/shm}
+      volumes:
+        - name: hf-cache
+          hostPath: {path: {{ $v.hfCacheHostPath }}, type: Directory}
+        - name: shm
+          emptyDir: {medium: Memory, sizeLimit: {{ $v.shmSize }}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "telconova.labels" $ | nindent 4 }}
+    {{- include "telconova.selector" (dict "name" $name) | nindent 4 }}
+    telconova.io/tier: {{ $tier }}
+spec:
+  selector: {{- include "telconova.selector" (dict "name" $name) | nindent 4 }}
+  ports: [{name: http, port: 8000, targetPort: http}]
+---
+{{- end }}
+{{- if and $v.serviceMonitor.enabled ($.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/ServiceMonitor") }}
+# vLLM metrics (queue, KV cache, latency). The dashboards and alerts expect a `tier` label.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: vllm
+  labels: {{- include "telconova.labels" $ | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/part-of: telconova}
+    matchExpressions:
+      - {key: telconova.io/tier, operator: Exists}
+      - {key: app.kubernetes.io/name, operator: In, values: [vllm-trusted, vllm-external]}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 10s
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_service_label_telconova_io_tier]
+          targetLabel: tier
+      metricRelabelings:
+        - action: labeldrop
+          regex: model_name
+{{- end }}
+{{- end }}

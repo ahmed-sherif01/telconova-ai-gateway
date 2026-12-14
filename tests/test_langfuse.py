@@ -27,7 +27,8 @@ def test_langfuse_profile_is_isolated() -> None:
 
 def test_alloy_copies_traces_only_when_langfuse_is_enabled() -> None:
     text = (ROOT / "infra" / "alloy" / "config.alloy").read_text(encoding="utf-8")
-    assert 'endpoint = "http://tempo:4318"' in text
+    # Tempo always gets the traces: Compose's address by default, Kubernetes overrides it by env.
+    assert 'endpoint = coalesce(sys.env("TEMPO_OTLP_URL"), "http://tempo:4318")' in text
     assert 'endpoint = "http://langfuse-web:3000/api/public/otel"' in text
     assert 'sys.env("LANGFUSE_ENABLED")' in text
     assert 'sys.env("LANGFUSE_OTLP_AUTHORIZATION")' in text

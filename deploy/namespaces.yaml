@@ -1,0 +1,29 @@
+# The three TelcoNova namespaces, with Pod Security Standards labels.
+#   app:           restricted  - non-root, read-only, no privilege escalation
+#   models:        privileged  - vLLM needs the GPU and a hostPath mount of the model cache
+#   observability: privileged  - node-exporter reads host metrics
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: telconova-app
+  labels:
+    app.kubernetes.io/part-of: telconova
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: telconova-models
+  labels:
+    app.kubernetes.io/part-of: telconova
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/warn: baseline
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: telconova-observability
+  labels:
+    app.kubernetes.io/part-of: telconova
+    pod-security.kubernetes.io/enforce: privileged

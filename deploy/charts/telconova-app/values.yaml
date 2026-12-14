@@ -1,0 +1,89 @@
+# TelcoNova application tier. Installed into the telconova-app namespace by deploy/helmfile.yaml.gotmpl.
+
+# Where the other tiers live. Used for service addresses and NetworkPolicies.
+namespaces:
+  models: telconova-models
+  observability: telconova-observability
+  ingress: ingress-nginx
+
+# OpenTelemetry endpoint (Grafana Alloy in the observability namespace).
+otlpEndpoint: http://alloy.telconova-observability.svc.cluster.local:4318
+logLevel: INFO
+
+image:
+  registry: ""          # empty: images built locally and loaded into the cluster
+  tag: dev
+  pullPolicy: IfNotPresent
+
+# Pod and container security applied to every component. The images run as uid 10001.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+gateway:
+  image: telconova/gateway
+  replicas: 1
+  # The gateway's rate limiter and circuit breakers live in memory: more than one replica would
+  # split them. Raise only together with a shared store (see README limits).
+  litellmUrl: http://litellm.telconova-models.svc.cluster.local:4000
+  secretName: gateway-secrets       # GATEWAY_CLIENT_KEY_HASHES, LITELLM_MASTER_KEY
+  env:
+    TRUSTED_OUTAGE_MODE: fail_fast
+    TRUSTED_WAIT_TIMEOUT_S: "10"
+    UPSTREAM_TIMEOUT_S: "30"
+    MAX_REQUEST_BYTES: "65536"
+    RATE_LIMIT_PER_MINUTE: "120"
+    LANGFUSE_ENABLED: "false"
+  # Contents of infra/model_garden.yaml. Set by helmfile from the repository file.
+  modelGarden: ""
+  resources:
+    requests: {cpu: 100m, memory: 192Mi}
+    limits: {memory: 512Mi}
+
+orchestrator:
+  image: telconova/orchestrator
+  replicas: 1
+  secretName: orchestrator-secrets  # CHAT_APP_API_KEY, TOOLS_API_TOKEN
+  env:
+    HISTORY_TURNS: "6"
+    ORCHESTRATOR_TIMEOUT_S: "60"
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 768Mi}
+
+toolsApi:
+  image: telconova/tools-api
+  replicas: 1
+  secretName: tools-api-secrets     # TOOLS_API_TOKEN
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 384Mi}
+
+ui:
+  image: telconova/ui
+  replicas: 1
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 768Mi}
+
+ingress:
+  enabled: true
+  className: nginx
+  chatHost: chat.telconova.local
+  gatewayHost: gateway.telconova.local
+
+# Prometheus Operator ServiceMonitor for the gateway's /metrics. Needs the operator's CRDs.
+serviceMonitor:
+  enabled: true
+
+networkPolicy:
+  enabled: true

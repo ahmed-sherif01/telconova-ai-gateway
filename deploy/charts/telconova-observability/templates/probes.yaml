@@ -1,0 +1,35 @@
+{{- $p := .Values.probes }}
+{{- $models := deepCopy $p.models }}
+{{- $prefix := ternary "vllm" "mock-llm" (eq .Values.modelMode "vllm") }}
+{{- /* The alerts watch service="vllm-trusted": label the trusted server that way in both modes. */}}
+{{- $_ := set $models "vllm-trusted" (printf "http://%s-trusted.telconova-models.svc.cluster.local:8000/%s" $prefix (ternary "health" "healthz" (eq .Values.modelMode "vllm"))) }}
+{{- $_ := set $models "vllm-external" (printf "http://%s-external.telconova-models.svc.cluster.local:8000/%s" $prefix (ternary "health" "healthz" (eq .Values.modelMode "vllm"))) }}
+{{- range $job, $targets := (dict "health-app" $p.app "health-models" $models) }}
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: {{ $job }}
+  labels: {{- include "telconova.labels" $ | nindent 4 }}
+spec:
+  jobName: {{ $job }}
+  interval: 10s
+  module: http_2xx
+  prober:
+    url: {{ $.Values.blackboxUrl }}
+  targets:
+    staticConfig:
+      static:
+        {{- range $service, $url := $targets }}
+        - {{ $url }}
+        {{- end }}
+      relabelingConfigs:
+        - sourceLabels: [__param_target]
+          targetLabel: target
+        {{- range $service, $url := $targets }}
+        - sourceLabels: [__param_target]
+          regex: {{ $url | replace "." "\\." | quote }}
+          targetLabel: service
+          replacement: {{ $service }}
+        {{- end }}
+---
+{{- end }}

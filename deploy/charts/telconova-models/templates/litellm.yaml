@@ -1,0 +1,111 @@
+{{- if not .Values.litellm.config }}
+{{- fail "litellm.config is empty (set it from infra/litellm/config.yaml)" }}
+{{- end }}
+{{- if not (has .Values.mode (list "mock" "vllm")) }}
+{{- fail "mode must be mock or vllm" }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: litellm-config
+  labels: {{- include "telconova.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- .Values.litellm.config | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: litellm
+  labels:
+    {{- include "telconova.labels" . | nindent 4 }}
+    {{- include "telconova.selector" (dict "name" "litellm") | nindent 4 }}
+    app.kubernetes.io/component: model-router
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels: {{- include "telconova.selector" (dict "name" "litellm") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "telconova.labels" . | nindent 8 }}
+        {{- include "telconova.selector" (dict "name" "litellm") | nindent 8 }}
+        app.kubernetes.io/component: model-router
+      annotations:
+        checksum/config: {{ .Values.litellm.config | sha256sum }}
+        checksum/mode: {{ .Values.mode | sha256sum }}
+    spec:
+      serviceAccountName: telconova-models
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      # LiteLLM exits if Postgres is not reachable when it migrates; wait for it instead of crash-looping.
+      initContainers:
+        - name: wait-for-db
+          image: {{ .Values.postgres.image }}
+          command: [sh, -c, "until pg_isready -h litellm-db -p 5432 -t 2; do sleep 2; done"]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            {{- include "telconova.restricted" . | nindent 12 }}
+      containers:
+        - name: litellm
+          image: {{ .Values.litellm.image }}
+          args: ["--config", "/app/config.yaml", "--port", "4000", "--num_workers", "1"]
+          ports: [{name: http, containerPort: 4000}]
+          env:
+            - {name: LITELLM_LOG, value: {{ .Values.logLevel | quote }}}
+            - {name: LITELLM_TELEMETRY, value: "False"}
+            # No internet in this namespace: use the bundled model cost map instead of fetching it.
+            - {name: LITELLM_LOCAL_MODEL_COST_MAP, value: "True"}
+            - {name: UI_USERNAME, value: admin}
+            {{- if eq .Values.mode "vllm" }}
+            - {name: TRUSTED_MODEL, value: "openai/{{ .Values.vllm.trusted.model }}"}
+            - {name: EXTERNAL_MODEL, value: "openai/{{ .Values.vllm.external.model }}"}
+            {{- else }}
+            # Mock mode: the API keys are not secret, the mocks ignore them.
+            - {name: TRUSTED_MODEL, value: openai/mock-trusted}
+            - {name: EXTERNAL_MODEL, value: openai/mock-external}
+            - {name: TRUSTED_API_KEY, value: mock-trusted}
+            - {name: EXTERNAL_API_KEY, value: mock-external}
+            {{- end }}
+            - {name: TRUSTED_API_BASE, value: "http://{{ include "telconova.tierHost" (dict "root" . "tier" "trusted") }}:8000/v1"}
+            - {name: EXTERNAL_API_BASE, value: "http://{{ include "telconova.tierHost" (dict "root" . "tier" "external") }}:8000/v1"}
+          envFrom:
+            - secretRef: {name: {{ .Values.litellm.secretName }}}
+          readinessProbe:
+            httpGet: {path: /health/liveliness, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: {path: /health/liveliness, port: http}
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            timeoutSeconds: 5
+          startupProbe:
+            httpGet: {path: /health/liveliness, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          resources: {{- toYaml .Values.litellm.resources | nindent 12 }}
+          securityContext: {{- include "telconova.restricted" . | nindent 12 }}
+          volumeMounts:
+            - {name: config, mountPath: /app/config.yaml, subPath: config.yaml, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap: {name: litellm-config}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: litellm
+  labels: {{- include "telconova.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "telconova.selector" (dict "name" "litellm") | nindent 4 }}
+  ports: [{name: http, port: 4000, targetPort: http}]
