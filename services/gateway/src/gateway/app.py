@@ -37,6 +37,7 @@ from gateway.telemetry.metrics import (
     MODEL_REGISTER_INFO,
     RATE_LIMITED,
     ROUTING_DECISIONS,
+    init_series,
 )
 from gateway.upstream import LiteLLMClient, TierUnavailable, UpstreamError
 
@@ -151,6 +152,7 @@ def create_app(
     # Fail closed: a missing or invalid register raises here and the gateway does not start.
     register = load_register(settings.model_garden_path)
     _export_register(register)
+    init_series({m.tier.value for m in register.models})
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:

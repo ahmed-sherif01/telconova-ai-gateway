@@ -229,7 +229,7 @@
       "type": "barchart",
       "id": 6,
       "title": "Routing decisions by tier and reason (range)",
-      "description": "Why each request went to the trusted or external tier.",
+      "description": "Why each request went to the trusted or external tier (tier · reason).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -237,8 +237,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (tier, reason) (increase(routing_decisions_total[$__range]))",
-          "legendFormat": "{{tier}} / {{reason}}",
+          "expr": "label_join(round(sum by (tier, reason) (increase(routing_decisions_total[$__range]))) > 0, \"route\", \" · \", \"tier\", \"reason\")",
+          "legendFormat": "{{route}}",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -262,9 +262,32 @@
       },
       "options": {
         "orientation": "horizontal",
-        "xField": "reason",
+        "xField": "route",
         "showValue": "always"
-      }
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "tier": true,
+              "reason": true
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Value",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ]
     },
     {
       "type": "timeseries",
@@ -551,7 +574,9 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "percentunit"
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
         },
         "overrides": []
       },

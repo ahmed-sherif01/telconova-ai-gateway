@@ -237,6 +237,11 @@ and **Prometheus**; **Grafana** shows three dashboards generated in code. The tr
 request ID: the same value is in the response header, every JSON log line, the trace and the UI.
 
 <p align="center">
+  <img src="docs/img/grafana-dashboard.png" alt="Grafana overview after the nine demo conversations: 37 model calls, 0 % errors, 36 trusted and 1 external routing decision, latency by tier" width="100%">
+  <br><sub><b>After the demo conversations</b> (billing, plans, a general question, the salary block, a phone number, another customer's bill, off-topic): 37 model calls, 0 % errors, 36 decisions to trusted and 1 to external.</sub>
+</p>
+
+<p align="center">
   <img src="docs/img/grafana-outage.png" alt="Grafana during a trusted-model outage: TrustedCircuitOpen and TrustedModelDown firing as critical, the trusted circuit breaker open, alert history and the failing requests" width="100%">
   <br><sub><b>A trusted-model outage, live:</b> both critical alerts firing, the breaker open, and the failing requests one click from their traces. The external model received nothing.</sub>
 </p>
@@ -244,7 +249,7 @@ request ID: the same value is in the response header, every JSON log line, the t
 <table>
   <tr>
     <td width="50%"><img src="docs/img/tempo-trace.png" alt="One chat request traced across orchestrator, gateway and tools-api in Tempo"><br><sub><b>One request, three services, one trace.</b></sub></td>
-    <td width="50%"><img src="docs/img/grafana-traffic.png" alt="Grafana traffic and routing panels: requests by alias and tier, routing decisions by reason"><br><sub><b>Traffic and routing</b>, with alert periods shaded.</sub></td>
+    <td width="50%"><img src="docs/img/grafana-guardrails.png" alt="Grafana guardrail events (IBAN, CARD, PHONE masked, one SALARY block), model servers, circuit breakers closed"><br><sub><b>Guardrails and model servers</b> after the same conversations.</sub></td>
   </tr>
 </table>
 
@@ -411,6 +416,9 @@ a third-party API.
 - **The locale is a generic EU one:** amounts in EUR, IBANs, and phone numbers in any
   international format.
 - **The demo login is a picker.** The three customers and their data are fixtures.
+- **Both models run locally, so there is no Colab or Kaggle notebook.** One 12 GB GPU serves the
+  trusted and the external model side by side; without a GPU, `make up-mock` runs everything else
+  against mock models.
 
 </details>
 

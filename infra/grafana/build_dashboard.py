@@ -276,16 +276,25 @@ def build() -> dict[str, Any]:
             "Routing decisions by tier and reason (range)",
             [
                 target(
-                    "sum by (tier, reason) (increase(routing_decisions_total[$__range]))",
-                    "{{tier}} / {{reason}}",
+                    "label_join(round(sum by (tier, reason) "
+                    "(increase(routing_decisions_total[$__range]))) > 0, "
+                    '"route", " · ", "tier", "reason")',
+                    "{{route}}",
                     instant=True,
                     format="table",
                 )
             ],
             (0, 9, 12, 8),
             field_config={"decimals": 0},
-            description="Why each request went to the trusted or external tier.",
-            options={"orientation": "horizontal", "xField": "reason", "showValue": "always"},
+            description="Why each request went to the trusted or external tier (tier · reason).",
+            options={"orientation": "horizontal", "xField": "route", "showValue": "always"},
+            transformations=[
+                {
+                    "id": "organize",
+                    "options": {"excludeByName": {"Time": True, "tier": True, "reason": True}},
+                },
+                {"id": "sortBy", "options": {"sort": [{"field": "Value", "desc": True}]}},
+            ],
         ),
         panel(
             ts,
@@ -353,6 +362,7 @@ def build() -> dict[str, Any]:
             [target("max by (tier) (vllm:kv_cache_usage_perc)", "{{tier}}")],
             (16, 27, 8, 8),
             unit="percentunit",
+            field_config={"min": 0, "max": 1},
         ),
         row("Guardrails, resilience and alerts", 35),
         panel(
@@ -660,6 +670,7 @@ def build_health() -> dict[str, Any]:
             [target("max by (tier) (vllm:kv_cache_usage_perc)", "{{tier}}")],
             (8, 49, 8, 7),
             unit="percentunit",
+            field_config={"min": 0, "max": 1},
         ),
         panel(
             "stat",

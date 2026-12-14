@@ -1,3 +1,5 @@
+from collections.abc import Iterable
+
 from prometheus_client import Counter, Gauge, Histogram
 
 _LATENCY_BUCKETS = (0.05, 0.1, 0.25, 0.5, 1, 2, 4, 8, 16, 32)
@@ -26,3 +28,28 @@ MODEL_REGISTER_INFO = Gauge(
 )
 CIRCUIT_STATE = Gauge("circuit_state", "Circuit state (0 closed, 1 half-open, 2 open)", ["tier"])
 RATE_LIMITED = Counter("rate_limited_total", "Requests rejected by rate limit", ["client"])
+
+# Every label set the gateway can emit for these counters. Creating them at 0 on start means a
+# dashboard's increase() counts the first real event; a series born mid-window counts as 0.
+GUARDRAIL_SERIES = (
+    ("CARD", "redact"),
+    ("IBAN", "redact"),
+    ("PHONE", "redact"),
+    ("SALARY", "block"),
+)
+ROUTING_REASONS = (
+    "customer_context",
+    "tool_messages",
+    "guardrail_finding",
+    "general_no_sensitive_data",
+    "alias_trusted_only",
+)
+
+
+def init_series(tiers: Iterable[str]) -> None:
+    """Create the known guardrail and routing series at 0."""
+    for type_, action in GUARDRAIL_SERIES:
+        GUARDRAIL_EVENTS.labels(type=type_, action=action)
+    for tier in tiers:
+        for reason in ROUTING_REASONS:
+            ROUTING_DECISIONS.labels(tier=tier, reason=reason)

@@ -405,3 +405,16 @@ def test_gateway_refuses_to_start_without_a_valid_register(
     )
     with pytest.raises(RegisterError, match="external model may not be cleared"):
         make_client(MODEL_GARDEN_PATH=str(broken))
+
+
+def test_known_series_exist_at_zero_on_start(client: TestClient) -> None:
+    # Without these, increase() over a window misses the first salary block or external route.
+    from prometheus_client import REGISTRY
+
+    assert (
+        REGISTRY.get_sample_value("guardrail_events_total", {"type": "SALARY", "action": "block"})
+        is not None
+    )
+    for tier in ("trusted", "external"):
+        labels = {"tier": tier, "reason": "general_no_sensitive_data"}
+        assert REGISTRY.get_sample_value("routing_decisions_total", labels) is not None
