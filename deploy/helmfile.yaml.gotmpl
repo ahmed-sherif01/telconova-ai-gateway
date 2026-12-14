@@ -12,6 +12,9 @@ environments:
     values: [environments/mock.yaml]
   gpu:
     values: [environments/gpu.yaml]
+  # GitHub Actions kind: app and mock models only. See environments/ci.yaml.
+  ci:
+    values: [environments/ci.yaml]
 ---
 repositories:
   - name: prometheus-community
@@ -36,42 +39,54 @@ releases:
     values: [values/nvidia-device-plugin.yaml]
 
   # ── observability ─────────────────────────────────────────────────────────
+  # Omitted in the ci environment: a GitHub-hosted kind node cannot schedule this stack
+  # and the app together. mock and gpu set observability: true.
   - name: kube-prometheus-stack
     namespace: telconova-observability
     chart: prometheus-community/kube-prometheus-stack
     version: 96.2.1
+    installed: {{ ne .Values.observability false }}
     values: [values/kube-prometheus-stack.yaml]
 
   - name: loki
     namespace: telconova-observability
     chart: grafana/loki
     version: 7.7.0
+    installed: {{ ne .Values.observability false }}
     values: [values/loki.yaml]
 
   - name: tempo
     namespace: telconova-observability
     chart: grafana/tempo
     version: 1.24.4
+    installed: {{ ne .Values.observability false }}
     values: [values/tempo.yaml]
 
   - name: alloy
     namespace: telconova-observability
     chart: grafana/alloy
     version: 1.16.1
+    installed: {{ ne .Values.observability false }}
     values: [values/alloy.yaml.gotmpl]
+    {{- if ne .Values.observability false }}
     needs: [telconova-observability/kube-prometheus-stack]
+    {{- end }}
 
   - name: prometheus-blackbox-exporter
     namespace: telconova-observability
     chart: prometheus-community/prometheus-blackbox-exporter
     version: 12.1.1
+    installed: {{ ne .Values.observability false }}
     values: [values/blackbox-exporter.yaml.gotmpl]
 
   - name: telconova-observability
     namespace: telconova-observability
     chart: charts/telconova-observability
+    installed: {{ ne .Values.observability false }}
     values: [values/telconova-observability.yaml.gotmpl]
+    {{- if ne .Values.observability false }}
     needs: [telconova-observability/kube-prometheus-stack]
+    {{- end }}
 
   # ── models ────────────────────────────────────────────────────────────────
   - name: telconova-models
@@ -84,11 +99,15 @@ releases:
       - litellm:
           config: |
 {{ readFile "../infra/litellm/config.yaml" | indent 12 }}
+    {{- if or (ne .Values.observability false) .Values.gpu }}
     needs:
+      {{- if ne .Values.observability false }}
       - telconova-observability/kube-prometheus-stack
+      {{- end }}
       {{- if .Values.gpu }}
       - kube-system/nvidia-device-plugin
       {{- end }}
+    {{- end }}
 
   # ── app ───────────────────────────────────────────────────────────────────
   - name: telconova-app

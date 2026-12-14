@@ -272,8 +272,10 @@ request ID: the same value is in the response header, every JSON log line, the t
 pull request: **Ruff**, **Mypy**, **Unit tests** (plus alert tests), **Gitleaks** over the full
 history, a **stack job** that generates throwaway secrets, validates every Compose overlay,
 builds all images, starts the mock stack, runs a k6 smoke test and the leak tests, and uploads
-the logs on failure, and a **Helm job** that lints and validates the charts, installs them on a
-kind cluster with mock models and runs the leak tests there. `make hooks` installs the same checks as pre-commit hooks.
+the logs on failure, and a **Helm job** that lints and validates the charts, then installs the
+app and the mock models on a kind cluster. The observability stack stays off in that job: the
+runner runs out of CPU once Prometheus, Grafana, Loki, Tempo and Alloy are up. Trace checks stay
+on the stack job. `make hooks` installs the same checks as pre-commit hooks.
 
 **Measured on one RTX 3060 (12 GB), real models:** about 1.5 requests a second comfortably
 (p95 1.1 s general, 1.6 s customer), and **0 routing violations even at 8 requests a second**,

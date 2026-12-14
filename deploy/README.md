@@ -143,8 +143,11 @@ consumer, in its namespace, with only the keys that consumer needs (`gateway-sec
 
 The `Helm charts and kind smoke test` job in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)
 lints the charts, validates every rendered manifest with kubeconform (including the Prometheus
-Operator CRDs), creates a kind cluster, installs every release with mock models and runs the leak
-tests against it.
+Operator CRDs), creates a kind cluster, and installs the app and the mock models. It does not
+install the observability stack: a GitHub-hosted kind node runs out of CPU once Prometheus,
+Grafana, Loki, Tempo and Alloy are up, and the gateway and orchestrator stay Pending. The
+Compose job still checks that traces hold no raw values. The leak tests against the cluster
+cover masking, routing and logs.
 
 ## Compared with Docker Compose
 

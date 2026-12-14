@@ -159,10 +159,13 @@ jobs:
           docker image rm telconova/gateway:dev telconova/orchestrator:dev telconova/tools-api:dev telconova/ui:dev telconova/mock-llm:dev
           docker builder prune -af
           df -h /
-      - name: Install every release (mock models)
+      # The runner's kind node cannot schedule the observability stack and the app together.
+      # The ci environment installs the app and the mock models only. Trace checks stay on
+      # the Compose job above.
+      - name: Install the app and mock models
         run: |
           make k8s-secrets
-          make k8s-sync K8S_ENV=mock
+          make k8s-sync K8S_ENV=ci
       - name: Leak tests against the cluster
         run: make k8s-test-leak
       - name: Diagnostics

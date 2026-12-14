@@ -13,12 +13,14 @@ import pytest
 from tests.leak.stack import (
     CARD,
     IBAN,
+    K8S,
     LIVE,
     MOCK_EXTERNAL,
     MOCK_TRUSTED,
     ORCHESTRATOR,
     PHONE,
     RAW_VALUES,
+    TEMPO,
     TOOLS,
     compose_logs,
     gateway_chat,
@@ -243,7 +245,9 @@ def test_logs_and_traces_hold_no_raw_values(since: str) -> None:
     logs = compose_logs(since)
     for value in (*RAW_VALUES, "manager earn"):
         assert value not in logs
-    if not LIVE:
+    # Empty LEAK_TEMPO_URL means this cluster has no Tempo (the kind CI install).
+    # The Compose job still checks that traces hold no raw values.
+    if not LIVE and (not K8S or TEMPO):
         for value in ("23456789", "DE89370400440532013000", "4111111111111111"):
             assert tempo_count(f'{{span.gen_ai.prompt =~ ".*{value}.*"}}') == 0
             assert tempo_count(f'{{span.gen_ai.completion =~ ".*{value}.*"}}') == 0

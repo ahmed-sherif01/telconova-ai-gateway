@@ -12,7 +12,17 @@ TEMPO=${PF_TEMPO_PORT:-3200}
 MOCK_T=${PF_MOCK_TRUSTED_PORT:-8010}
 MOCK_E=${PF_MOCK_EXTERNAL_PORT:-8011}
 
-for port in "$GATEWAY" "$ORCH" "$TOOLS" "$TEMPO" "$MOCK_T" "$MOCK_E"; do
+# The ci environment does not install Tempo. Skip that forward instead of waiting on it.
+TEMPO_SVC=0
+if kubectl -n telconova-observability get svc tempo >/dev/null 2>&1; then
+  TEMPO_SVC=1
+fi
+
+ports=("$GATEWAY" "$ORCH" "$TOOLS" "$MOCK_T" "$MOCK_E")
+if [ "$TEMPO_SVC" = 1 ]; then
+  ports+=("$TEMPO")
+fi
+for port in "${ports[@]}"; do
   if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
     echo "port $port is already in use (Docker Compose?). Set the PF_*_PORT variables." >&2
     exit 1
@@ -30,16 +40,26 @@ trap cleanup EXIT INT TERM
 forward telconova-app gateway "$GATEWAY:8000"
 forward telconova-app orchestrator "$ORCH:8000"
 forward telconova-app tools-api "$TOOLS:8000"
-forward telconova-observability tempo "$TEMPO:3200"
+if [ "$TEMPO_SVC" = 1 ]; then
+  forward telconova-observability tempo "$TEMPO:3200"
+fi
 if kubectl -n telconova-models get svc mock-llm-trusted >/dev/null 2>&1; then
   forward telconova-models mock-llm-trusted "$MOCK_T:8000"
   forward telconova-models mock-llm-external "$MOCK_E:8000"
 fi
 
 # Wait until every forward listens; fail fast if one died.
-for port in "$GATEWAY" "$ORCH" "$TOOLS" "$TEMPO"; do
+wait_ports=("$GATEWAY" "$ORCH" "$TOOLS")
+if [ "$TEMPO_SVC" = 1 ]; then
+  wait_ports+=("$TEMPO")
+fi
+for port in "${wait_ports[@]}"; do
   for _ in $(seq 50); do (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && break; sleep 0.2; done
   (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null || { echo "port-forward on $port failed" >&2; exit 1; }
 done
-echo "port-forwards ready: gateway :$GATEWAY, orchestrator :$ORCH, tools-api :$TOOLS, tempo :$TEMPO, mocks :$MOCK_T/:$MOCK_E"
+if [ "$TEMPO_SVC" = 1 ]; then
+  echo "port-forwards ready: gateway :$GATEWAY, orchestrator :$ORCH, tools-api :$TOOLS, tempo :$TEMPO, mocks :$MOCK_T/:$MOCK_E"
+else
+  echo "port-forwards ready: gateway :$GATEWAY, orchestrator :$ORCH, tools-api :$TOOLS, tempo skipped, mocks :$MOCK_T/:$MOCK_E"
+fi
 wait

@@ -122,7 +122,7 @@ k8s-secrets: ## Create the namespaces and turn .env into Kubernetes Secrets
 	kubectl apply -f deploy/namespaces.yaml
 	python3 scripts/k8s_secrets.py | kubectl apply -f -
 
-k8s-sync: ## Install or upgrade every release (K8S_ENV=mock|gpu)
+k8s-sync: ## Install or upgrade every release (K8S_ENV=mock|gpu|ci)
 	$(HELMFILE) sync
 
 k8s-up: k8s-cluster k8s-images k8s-secrets k8s-sync k8s-status ## Cluster, images, secrets and releases
@@ -148,9 +148,10 @@ k8s-test-leak: ## Leak tests against the cluster through port-forwards (mock mod
 	@log=$$(mktemp); deploy/scripts/port-forward.sh >$$log 2>&1 & pf=$$!; \
 	for _ in $$(seq 60); do grep -q ready $$log && break; kill -0 $$pf 2>/dev/null || break; sleep 0.5; done; \
 	cat $$log; grep -q ready $$log || { kill $$pf 2>/dev/null; exit 1; }; \
+	if kubectl -n telconova-observability get svc tempo >/dev/null 2>&1; then tempo_url=http://127.0.0.1:$(PF_TEMPO_PORT); else tempo_url=; fi; \
 	LEAK_PLATFORM=k8s \
 	LEAK_GATEWAY_URL=http://127.0.0.1:$(PF_GATEWAY_PORT) LEAK_ORCHESTRATOR_URL=http://127.0.0.1:$(PF_ORCHESTRATOR_PORT) \
-	LEAK_TOOLS_URL=http://127.0.0.1:$(PF_TOOLS_PORT) LEAK_TEMPO_URL=http://127.0.0.1:$(PF_TEMPO_PORT) \
+	LEAK_TOOLS_URL=http://127.0.0.1:$(PF_TOOLS_PORT) LEAK_TEMPO_URL=$$tempo_url \
 	LEAK_MOCK_TRUSTED_URL=http://127.0.0.1:$(PF_MOCK_TRUSTED_PORT) LEAK_MOCK_EXTERNAL_URL=http://127.0.0.1:$(PF_MOCK_EXTERNAL_PORT) \
 	uv run pytest -m leak -o addopts="" --import-mode=importlib tests/leak; rc=$$?; \
 	kill $$pf; exit $$rc
@@ -161,6 +162,8 @@ k8s-lint: ## Lint the charts and validate everything helmfile renders
 	helm lint deploy/charts/telconova-observability
 	$(HELMFILE) template --skip-deps | kubeconform -strict -summary -ignore-missing-schemas \
 	  -schema-location default -schema-location '$(CRD_SCHEMAS)'
+	cd deploy && helmfile -e ci -f helmfile.yaml.gotmpl template --skip-deps | kubeconform -strict -summary \
+	  -ignore-missing-schemas -schema-location default -schema-location '$(CRD_SCHEMAS)'
 
 k8s-down: ## Uninstall every release (keeps the cluster)
 	$(HELMFILE) destroy

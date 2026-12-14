@@ -1,0 +1,6 @@
+# Kind on a GitHub-hosted runner. Same mock models as the mock environment, without the
+# observability stack: once those pods are running, the node has no CPU left for the gateway
+# and the orchestrator. The Compose CI job still checks traces.
+modelMode: mock
+gpu: false
+observability: false
