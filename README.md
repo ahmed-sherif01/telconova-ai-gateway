@@ -277,9 +277,9 @@ app and the mock models on a kind cluster. The observability stack stays off in 
 runner runs out of CPU once Prometheus, Grafana, Loki, Tempo and Alloy are up. Trace checks stay
 on the stack job. `make hooks` installs the same checks as pre-commit hooks.
 
-**Measured on one RTX 3060 (12 GB), real models:** about 1.5 requests a second comfortably
-(p95 1.1 s general, 1.6 s customer), and **0 routing violations even at 8 requests a second**,
-where overload produced only polite, fail-closed 503s.
+**Measured on one RTX 3060 (12 GB), real models:** about **8 requests a second** comfortably
+(p95 1.5 s general, 2.2 s customer, no failures), up from about 1.5 after raising vLLM's
+concurrency from 2 to 8, and **0 routing violations in every run**, including overload.
 
 ## Configuration and reference
 
@@ -452,13 +452,12 @@ a third-party API.
   tools API and the gateway do authenticate their callers with service tokens and API keys.
 - **It runs on a single host.** Docker Compose, or minikube with Helm ([deploy/README.md](deploy/README.md)); there is no multi-node or high-availability setup.
 - **Hardware assumptions:** the default vLLM settings fit two 4-bit Qwen models on one 12 GB GPU
-  with a 10k-token context window each (the fp8 KV cache holds about 42k tokens trusted and 80k
+  with a 10k-token context window each (the fp8 KV cache holds about 40k tokens trusted and 100k
   external). A longer request is rejected (502 `upstream_rejected`), never moved to the other
   tier. Bigger models need new `*_GPU_MEMORY_UTILIZATION` and `--max-model-len` values. Both
-  models also run with `--max-num-seqs=2 --enforce-eager`, which caps the demo host at about
-  1.5 requests a second before questions start to queue (see
-  [loadtest/README.md](loadtest/README.md)). The KV cache has room for more sequences, so
-  `--max-num-seqs` is the first setting to raise.
+  models run with `--max-num-seqs=8` (`TRUSTED_MAX_NUM_SEQS`, `EXTERNAL_MAX_NUM_SEQS`) and
+  `--enforce-eager`, which lets the demo host serve about 8 requests a second before customer
+  questions start to queue (see [loadtest/README.md](loadtest/README.md)).
 
 </details>
 

@@ -44,7 +44,7 @@ vllm:
   secretName: vllm-secrets       # TRUSTED_API_KEY, EXTERNAL_API_KEY
   common:
     maxModelLen: 10000
-    maxNumSeqs: 2
+    maxNumSeqs: 8          # concurrent requests per server; 8 measured best (loadtest/README.md)
     extraArgs:
       - --trust-remote-code
       - --enforce-eager

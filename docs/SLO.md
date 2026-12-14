@@ -22,9 +22,10 @@ availability, never safety. Rate-limited requests (429) are refused before the c
 do not count either way.
 
 **Why 4 s.** The load test on the demo host
-([loadtest/README.md](../loadtest/README.md)) measured a p95 of about 1.1 s per call at
-1.5 requests a second, the host's comfortable rate. At 4 requests a second, customer calls queued
-to an 11 s p95. 4 s leaves room for longer real answers and catches that kind of saturation.
+([loadtest/README.md](../loadtest/README.md)) measured a p95 of 1.5 s (general) and 2.2 s
+(customer) at 8 requests a second, the host's comfortable rate. At 12 requests a second, customer
+calls queued to an 8.4 s p95. 4 s leaves room for longer real answers and catches that kind of
+saturation.
 4 s is also a bucket edge of the histogram, so the estimate is accurate there.
 
 **Error budget.** 99 % leaves 1 % of calls that may fail in 30 days. The burn-rate alerts below
@@ -130,7 +131,8 @@ month. Look for a recurring failure, such as one question type that always times
 ### LLMLatencyP95High
 
 One tier's calls are slow. On the demo host, the usual cause is load: each vLLM server runs at
-most two requests at a time (`--max-num-seqs=2`), so requests queue.
+most eight requests at a time (`--max-num-seqs=8`), so above about 8 requests a second they
+queue.
 
 - Check: **vLLM running and waiting requests** on the main dashboard. A growing waiting count
   means saturation.

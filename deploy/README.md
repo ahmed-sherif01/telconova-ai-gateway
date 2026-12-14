@@ -48,7 +48,7 @@ upgrades the releases.
 | 3 | `k8s-secrets` | applies [`namespaces.yaml`](namespaces.yaml), then turns `.env` into Secrets ([`scripts/k8s_secrets.py`](../scripts/k8s_secrets.py)) |
 | 4 | `k8s-sync` | `helmfile -e <env> sync`: observability first, then models, then the app, each waiting until healthy |
 
-**GPU mode** uses `--max-num-seqs=2` and the same 4-bit AWQ models and flags as Compose. The GPU
+**GPU mode** uses the same 4-bit AWQ models and flags as Compose, including `--max-num-seqs=8`. The GPU
 has 12 GB and Compose's vLLM servers use about 10 GB of it, so stop those first
 (`docker compose stop vllm-trusted vllm-external`). The two vLLM pods share the one GPU through
 the NVIDIA device plugin's **time-slicing** (installed by the helmfile in place of minikube's
