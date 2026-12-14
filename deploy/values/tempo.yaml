@@ -1,0 +1,19 @@
+# Single-binary Tempo with local storage, receiving OTLP from Alloy.
+tempo:
+  reportingEnabled: false
+  receivers:
+    otlp:
+      protocols:
+        http: {endpoint: "0.0.0.0:4318"}
+        grpc: {endpoint: "0.0.0.0:4317"}
+  storage:
+    trace:
+      backend: local
+      local: {path: /var/tempo/traces}
+      wal: {path: /var/tempo/wal}
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+persistence:
+  enabled: true
+  size: 10Gi

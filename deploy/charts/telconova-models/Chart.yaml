@@ -1,0 +1,6 @@
+apiVersion: v2
+name: telconova-models
+description: TelcoNova model tier - LiteLLM, its Postgres, and the trusted and external model servers (vLLM or mocks).
+type: application
+version: 0.1.0
+appVersion: "dev"

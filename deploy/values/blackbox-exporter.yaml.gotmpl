@@ -1,0 +1,7 @@
+# Health probes for every service (feeds the health dashboard and the ServiceDown / TrustedModelDown
+# alerts). The modules are the same as infra/blackbox/blackbox.yml.
+config:
+{{ readFile "../../infra/blackbox/blackbox.yml" | indent 2 }}
+resources:
+  requests: {cpu: 20m, memory: 32Mi}
+  limits: {memory: 128Mi}

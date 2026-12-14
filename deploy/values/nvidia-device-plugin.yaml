@@ -1,0 +1,12 @@
+# One RTX 3060, two vLLM servers: time-slice the GPU so the device plugin advertises 2 GPUs.
+# Memory is not isolated by time-slicing; vLLM's --gpu-memory-utilization (0.5 / 0.35) splits it.
+config:
+  map:
+    default: |-
+      version: v1
+      sharing:
+        timeSlicing:
+          renameByDefault: false
+          resources:
+            - name: nvidia.com/gpu
+              replicas: 2

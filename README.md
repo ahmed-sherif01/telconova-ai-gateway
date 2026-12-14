@@ -78,6 +78,10 @@ make up-mock               # builds the images, starts the stack, waits until he
 The mocks return canned answers, so replies are not smart, but routing, guardrails and tier
 decisions are the real ones. **Real models on a GPU:** see [Where vLLM plugs in](#where-vllm-plugs-in).
 
+**On Kubernetes:** `make k8s-up` deploys the same platform onto minikube with Helm, across three
+namespaces (`telconova-app`, `telconova-models`, `telconova-observability`) with default-deny
+NetworkPolicies; `make k8s-up K8S_ENV=gpu` runs the real models. See [deploy/README.md](deploy/README.md).
+
 <details>
 <summary><b>Prerequisites, other targets and Langfuse</b></summary>
 
@@ -216,6 +220,7 @@ passes the policy. That is enforced by the network, not by convention.
 ├── tests/leak/          black-box leak tests (mock and live)
 ├── loadtest/            k6 script and measured results
 ├── docker/              service and Alloy Dockerfiles
+├── deploy/              Helm charts, helmfile and minikube scripts for Kubernetes
 ├── docs/                design plan, demo script, SLOs, manual tests
 ├── scripts/             gen_env.py and helpers
 └── docker-compose*.yml  core stack + mock, debug and remote overlays
@@ -263,11 +268,12 @@ request ID: the same value is in the response header, every JSON log line, the t
 | `make test-alerts` | Validates the Prometheus config; `promtool` proves each alert fires on its failure and stays quiet otherwise. | Docker |
 | `make load-test` | k6 mixed traffic; every response is checked, and any customer request answered on external fails the run. Results in [loadtest/README.md](loadtest/README.md). | Stack running |
 
-**CI** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs five jobs on every push and
+**CI** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs six jobs on every push and
 pull request: **Ruff**, **Mypy**, **Unit tests** (plus alert tests), **Gitleaks** over the full
-history, and a **stack job** that generates throwaway secrets, validates every Compose overlay,
+history, a **stack job** that generates throwaway secrets, validates every Compose overlay,
 builds all images, starts the mock stack, runs a k6 smoke test and the leak tests, and uploads
-the logs on failure. `make hooks` installs the same checks as pre-commit hooks.
+the logs on failure, and a **Helm job** that lints and validates the charts, installs them on a
+kind cluster with mock models and runs the leak tests there. `make hooks` installs the same checks as pre-commit hooks.
 
 **Measured on one RTX 3060 (12 GB), real models:** about 1.5 requests a second comfortably
 (p95 1.1 s general, 1.6 s customer), and **0 routing violations even at 8 requests a second**,
@@ -442,7 +448,7 @@ a third-party API.
   before the output is scanned. The output is still masked, and the audit log records it.
 - **There is no real authentication for end users.** The UI trusts the customer picker. The
   tools API and the gateway do authenticate their callers with service tokens and API keys.
-- **It runs on a single host with Docker Compose.** Kubernetes was out of scope.
+- **It runs on a single host.** Docker Compose, or minikube with Helm ([deploy/README.md](deploy/README.md)); there is no multi-node or high-availability setup.
 - **Hardware assumptions:** the default vLLM settings fit two 4-bit Qwen models on one 12 GB GPU
   with a 10k-token context window each (the fp8 KV cache holds about 42k tokens trusted and 80k
   external). A longer request is rejected (502 `upstream_rejected`), never moved to the other
@@ -466,3 +472,4 @@ a third-party API.
 | [docs/MANUAL_TESTS.md](docs/MANUAL_TESTS.md) | Step-by-step manual checks for every component |
 | [loadtest/README.md](loadtest/README.md) | k6 settings and measured capacity on real models |
 | [docs/circuit-breaker.html](docs/circuit-breaker.html) | How the per-tier circuit breaker behaves |
+| [deploy/README.md](deploy/README.md) | Running on Kubernetes: minikube, Helm, namespaces, NetworkPolicies, GPU mode |

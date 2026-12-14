@@ -1,0 +1,69 @@
+{{- if eq .Values.mode "mock" }}
+{{- range $tier := list "trusted" "external" }}
+{{- $name := printf "mock-llm-%s" $tier }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "telconova.labels" $ | nindent 4 }}
+    {{- include "telconova.selector" (dict "name" $name) | nindent 4 }}
+    app.kubernetes.io/component: model-server
+    telconova.io/tier: {{ $tier }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels: {{- include "telconova.selector" (dict "name" $name) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "telconova.labels" $ | nindent 8 }}
+        {{- include "telconova.selector" (dict "name" $name) | nindent 8 }}
+        app.kubernetes.io/component: model-server
+        telconova.io/tier: {{ $tier }}
+    spec:
+      serviceAccountName: telconova-models
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: mock-llm
+          image: {{ $.Values.mock.image }}
+          imagePullPolicy: {{ $.Values.mock.pullPolicy }}
+          ports: [{name: http, containerPort: 8000}]
+          env:
+            - {name: MOCK_TIER, value: {{ $tier }}}
+            - {name: MOCK_MODEL_NAME, value: mock-{{ $tier }}}
+            - {name: MOCK_STREAM_DELAY_S, value: "0"}
+            - {name: LOG_LEVEL, value: {{ $.Values.logLevel | quote }}}
+            - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: {{ $.Values.otlpEndpoint | quote }}}
+            - {name: OTEL_SEMCONV_STABILITY_OPT_IN, value: http}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources: {{- toYaml $.Values.mock.resources | nindent 12 }}
+          securityContext: {{- include "telconova.restricted" $ | nindent 12 }}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "telconova.labels" $ | nindent 4 }}
+    telconova.io/tier: {{ $tier }}
+spec:
+  selector: {{- include "telconova.selector" (dict "name" $name) | nindent 4 }}
+  ports: [{name: http, port: 8000, targetPort: http}]
+---
+{{- end }}
+{{- end }}

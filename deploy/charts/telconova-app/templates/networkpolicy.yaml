@@ -1,0 +1,117 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $ns := .Values.namespaces }}
+# Default deny: nothing in this namespace talks to anything unless a policy below allows it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  labels: {{- include "telconova.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Every pod may resolve names and send telemetry to Alloy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-and-telemetry
+  labels: {{- include "telconova.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $ns.observability }}}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: alloy}}
+      ports: [{port: 4318, protocol: TCP}]
+---
+# Prometheus scrapes and the blackbox exporter probes every app pod.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-monitoring
+  labels: {{- include "telconova.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $ns.observability }}}}
+      ports: [{port: 8000, protocol: TCP}]
+---
+# Browser → UI (through the ingress controller); UI → orchestrator.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ui
+  labels: {{- include "telconova.labels" . | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: ui}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $ns.ingress }}}}
+      ports: [{port: 8000, protocol: TCP}]
+  egress:
+    - to:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: orchestrator}}
+      ports: [{port: 8000, protocol: TCP}]
+---
+# Orchestrator: called by the UI; calls the gateway and the tools API only. It never reaches a model.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: orchestrator
+  labels: {{- include "telconova.labels" . | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: orchestrator}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: ui}}
+      ports: [{port: 8000, protocol: TCP}]
+  egress:
+    - to:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: gateway}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: tools-api}}
+      ports: [{port: 8000, protocol: TCP}]
+---
+# Tools API: only the orchestrator may call it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tools-api
+  labels: {{- include "telconova.labels" . | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: tools-api}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: orchestrator}}
+      ports: [{port: 8000, protocol: TCP}]
+---
+# The gateway is the only bridge to the models: called by the orchestrator and API clients through
+# the ingress; the only pod allowed out to LiteLLM.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway
+  labels: {{- include "telconova.labels" . | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: gateway}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: orchestrator}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $ns.ingress }}}}
+      ports: [{port: 8000, protocol: TCP}]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $ns.models }}}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: litellm}}
+      ports: [{port: 4000, protocol: TCP}]
+{{- end }}

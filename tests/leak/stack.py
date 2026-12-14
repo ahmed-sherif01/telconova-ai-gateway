@@ -5,6 +5,7 @@ import os
 import subprocess
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,11 @@ COMPOSE = [
 ]
 
 LIVE = os.environ.get("LEAK_MODE") == "live"
+# compose (default) or k8s. In k8s mode the URLs below point at `kubectl port-forward`s
+# (make k8s-test-leak sets them up), logs come from `kubectl logs` and Tempo is queried directly.
+K8S = os.environ.get("LEAK_PLATFORM", "compose") == "k8s"
+K8S_NAMESPACES = ("telconova-app", "telconova-models", "telconova-observability")
+TEMPO = os.environ.get("LEAK_TEMPO_URL", "http://127.0.0.1:3200")
 GATEWAY = os.environ.get("LEAK_GATEWAY_URL", "http://127.0.0.1:8080")
 ORCHESTRATOR = os.environ.get("LEAK_ORCHESTRATOR_URL", "http://127.0.0.1:8081")
 TOOLS = os.environ.get("LEAK_TOOLS_URL", "http://127.0.0.1:8090")
@@ -88,6 +94,9 @@ def reset_mock(base: str) -> None:
 
 
 def compose_logs(since: str) -> str:
+    """Log output of every Compose service, or every pod in the k8s namespaces, since `since`."""
+    if K8S:
+        return "".join(_kubectl_logs(namespace, since) for namespace in K8S_NAMESPACES)
     result = subprocess.run(  # noqa: S603 - fixed compose argv, no shell
         [*COMPOSE, "logs", "--no-color", "--since", since],
         cwd=ROOT,
@@ -98,8 +107,36 @@ def compose_logs(since: str) -> str:
     return result.stdout + result.stderr
 
 
+def _kubectl_logs(namespace: str, since: str) -> str:
+    result = subprocess.run(  # noqa: S603 - fixed kubectl argv, no shell
+        [  # noqa: S607 - kubectl from PATH, like docker above
+            "kubectl",
+            "logs",
+            "--namespace",
+            namespace,
+            "--selector",
+            "app.kubernetes.io/name",
+            "--all-containers",
+            "--prefix",
+            "--since-time",
+            since,
+            "--max-log-requests",
+            "50",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.stdout + result.stderr
+
+
 def tempo_count(traceql: str) -> int:
-    """How many stored traces match. Runs inside the gateway, which can reach Tempo."""
+    """How many stored traces match. Compose: runs inside the gateway, which can reach Tempo."""
+    if K8S:
+        query = urllib.parse.quote(traceql)
+        status, _headers, raw = request("GET", f"{TEMPO}/api/search?limit=5&q={query}")
+        assert status == 200, raw
+        return len(json.loads(raw).get("traces", []))
     script = (
         "import json, os, urllib.parse, urllib.request\n"
         "q = urllib.parse.quote(os.environ['TRACEQL'])\n"

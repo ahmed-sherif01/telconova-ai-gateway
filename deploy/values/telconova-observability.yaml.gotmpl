@@ -1,0 +1,8 @@
+modelMode: {{ .Values.modelMode }}
+dashboards:
+{{- range $f := list "telconova.json" "health.json" "models.json" }}
+  {{ $f }}: |
+{{ readFile (printf "../../infra/grafana/dashboards/%s" $f) | indent 4 }}
+{{- end }}
+ruleGroups:
+{{ (readFile "../../infra/prometheus/rules/telconova.yml" | fromYaml).groups | toYaml | indent 2 }}

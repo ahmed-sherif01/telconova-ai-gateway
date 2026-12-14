@@ -1,0 +1,34 @@
+# Our configuration for the observability namespace. The stack itself (Prometheus Operator,
+# Grafana, Loki, Tempo, Alloy, blackbox exporter) comes from upstream charts; see deploy/values/.
+
+namespaces:
+  app: telconova-app
+  models: telconova-models
+  ingress: ingress-nginx
+
+# Grafana dashboards, name → JSON. Set by helmfile from infra/grafana/dashboards/*.json.
+dashboards: {}
+
+# Prometheus rule groups. Set by helmfile from infra/prometheus/rules/telconova.yml.
+ruleGroups: []
+
+# Health probes through the blackbox exporter. job names and the `service` label match what the
+# dashboards and alerts expect (job=~"health-app|health-models", service="vllm-trusted", ...).
+blackboxUrl: prometheus-blackbox-exporter.telconova-observability.svc.cluster.local:9115
+modelMode: mock     # mock or vllm: which servers stand behind the trusted and external tiers
+probes:
+  app:
+    gateway: http://gateway.telconova-app.svc.cluster.local:8000/healthz
+    orchestrator: http://orchestrator.telconova-app.svc.cluster.local:8000/healthz
+    tools-api: http://tools-api.telconova-app.svc.cluster.local:8000/healthz
+    ui: http://ui.telconova-app.svc.cluster.local:8000/_stcore/health
+    alloy: http://alloy.telconova-observability.svc.cluster.local:12345/-/ready
+    prometheus: http://kube-prometheus-stack-prometheus.telconova-observability.svc.cluster.local:9090/-/ready
+    loki: http://loki.telconova-observability.svc.cluster.local:3100/ready
+    tempo: http://tempo.telconova-observability.svc.cluster.local:3200/ready
+    grafana: http://kube-prometheus-stack-grafana.telconova-observability.svc.cluster.local:80/api/health
+  models:
+    litellm: http://litellm.telconova-models.svc.cluster.local:4000/health/liveliness
+
+networkPolicy:
+  enabled: true

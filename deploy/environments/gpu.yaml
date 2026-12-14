@@ -1,0 +1,3 @@
+# Real vLLM servers on the GPU (axteam/Qwen3.5-4B-AWQ-4bit trusted, 2B external).
+modelMode: vllm
+gpu: true

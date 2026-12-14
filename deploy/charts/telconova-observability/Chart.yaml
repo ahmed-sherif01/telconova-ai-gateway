@@ -1,0 +1,6 @@
+apiVersion: v2
+name: telconova-observability
+description: TelcoNova observability config on top of the upstream charts - dashboards, alert rules, health probes and network policies.
+type: application
+version: 0.1.0
+appVersion: "dev"

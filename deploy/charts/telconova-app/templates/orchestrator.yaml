@@ -1,0 +1,13 @@
+{{- $env := list
+  (dict "name" "GATEWAY_URL" "value" "http://gateway:8000")
+  (dict "name" "TOOLS_API_URL" "value" "http://tools-api:8000")
+  (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" .Values.otlpEndpoint)
+  (dict "name" "OTEL_SEMCONV_STABILITY_OPT_IN" "value" "http")
+-}}
+{{- range $k, $v := .Values.orchestrator.env }}
+{{- $env = append $env (dict "name" $k "value" (toString $v)) }}
+{{- end }}
+{{ include "telconova.workload" (dict
+  "root" . "name" "orchestrator" "component" "orchestrator" "cfg" .Values.orchestrator "health" "/healthz"
+  "env" $env "secretName" .Values.orchestrator.secretName
+) }}

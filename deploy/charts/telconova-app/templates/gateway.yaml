@@ -1,0 +1,29 @@
+{{- $env := list
+  (dict "name" "LITELLM_BASE_URL" "value" .Values.gateway.litellmUrl)
+  (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" .Values.otlpEndpoint)
+  (dict "name" "OTEL_SEMCONV_STABILITY_OPT_IN" "value" "http")
+  (dict "name" "MODEL_GARDEN_PATH" "value" "/etc/telconova/model_garden.yaml")
+-}}
+{{- range $k, $v := .Values.gateway.env }}
+{{- $env = append $env (dict "name" $k "value" (toString $v)) }}
+{{- end }}
+{{- if not .Values.gateway.modelGarden }}
+{{- fail "gateway.modelGarden is empty: the gateway refuses to start without a model register (set it from infra/model_garden.yaml)" }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: model-garden
+  labels:
+    {{- include "telconova.labels" . | nindent 4 }}
+data:
+  model_garden.yaml: |
+    {{- .Values.gateway.modelGarden | nindent 4 }}
+---
+{{ include "telconova.workload" (dict
+  "root" . "name" "gateway" "component" "policy-gateway" "cfg" .Values.gateway "health" "/healthz"
+  "env" $env "secretName" .Values.gateway.secretName
+  "podAnnotations" (dict "checksum/model-garden" (.Values.gateway.modelGarden | sha256sum))
+  "mounts" (list (dict "name" "model-garden" "mountPath" "/etc/telconova" "readOnly" true))
+  "volumes" (list (dict "name" "model-garden" "configMap" (dict "name" "model-garden")))
+) }}

@@ -1,0 +1,3 @@
+# Mock model servers, no GPU. The same as `make up-mock` in Docker Compose.
+modelMode: mock
+gpu: false

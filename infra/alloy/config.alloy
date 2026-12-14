@@ -1,6 +1,9 @@
 // OpenTelemetry collector for the stack. Services send traces and logs over OTLP/HTTP.
 // Logs go to Loki. Traces go to Tempo, and are also turned into span metrics and a service
 // graph for Prometheus. The trace ID in every log line is the same ID Tempo stores.
+//
+// The three backend addresses default to the Docker Compose service names. Kubernetes sets
+// LOKI_OTLP_URL, TEMPO_OTLP_URL and PROMETHEUS_WRITE_URL to its own service addresses.
 
 otelcol.receiver.otlp "default" {
   http {
@@ -27,7 +30,7 @@ otelcol.processor.batch "default" {
 
 otelcol.exporter.otlphttp "loki" {
   client {
-    endpoint = "http://loki:3100/otlp"
+    endpoint = coalesce(sys.env("LOKI_OTLP_URL"), "http://loki:3100/otlp")
   }
 }
 
@@ -39,7 +42,7 @@ otelcol.processor.batch "traces" {
 
 otelcol.exporter.otlphttp "tempo" {
   client {
-    endpoint = "http://tempo:4318"
+    endpoint = coalesce(sys.env("TEMPO_OTLP_URL"), "http://tempo:4318")
   }
 }
 
@@ -133,6 +136,6 @@ otelcol.exporter.prometheus "default" {
 
 prometheus.remote_write "default" {
   endpoint {
-    url = "http://prometheus:9090/api/v1/write"
+    url = coalesce(sys.env("PROMETHEUS_WRITE_URL"), "http://prometheus:9090/api/v1/write")
   }
 }

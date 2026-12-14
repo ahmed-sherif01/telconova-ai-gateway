@@ -1,0 +1,102 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $ns := .Values.namespaces }}
+# Default deny, including egress: nothing in the model tier can reach the internet.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  labels: {{- include "telconova.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  labels: {{- include "telconova.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+---
+# Prometheus scrapes and the blackbox exporter probes the model tier (it relays nothing back).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-monitoring
+  labels: {{- include "telconova.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $ns.observability }}}}
+      ports: [{port: 8000, protocol: TCP}, {port: 4000, protocol: TCP}, {port: 5432, protocol: TCP}]
+---
+# LiteLLM: only the policy gateway may call it; it may call the model servers and its database.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: litellm
+  labels: {{- include "telconova.labels" . | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: litellm}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $ns.app }}}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: gateway}}
+      ports: [{port: 4000, protocol: TCP}]
+  egress:
+    - to:
+        - podSelector: {matchLabels: {app.kubernetes.io/component: model-server}}
+      ports: [{port: 8000, protocol: TCP}]
+    - to:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: litellm-db}}
+      ports: [{port: 5432, protocol: TCP}]
+---
+# Model servers: only LiteLLM may call them. The external vLLM's init container waits on the
+# trusted server's /health, so model servers may reach each other's health endpoint.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: model-servers
+  labels: {{- include "telconova.labels" . | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/component: model-server}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: litellm}}
+        - podSelector: {matchLabels: {app.kubernetes.io/component: model-server}}
+      ports: [{port: 8000, protocol: TCP}]
+  egress:
+    - to:
+        - podSelector: {matchLabels: {app.kubernetes.io/component: model-server}}
+      ports: [{port: 8000, protocol: TCP}]
+    {{- if eq .Values.mode "mock" }}
+    # The mocks are instrumented with OpenTelemetry; vLLM is not.
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $ns.observability }}}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: alloy}}
+      ports: [{port: 4318, protocol: TCP}]
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: litellm-db
+  labels: {{- include "telconova.labels" . | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: litellm-db}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: litellm}}
+      ports: [{port: 5432, protocol: TCP}]
+{{- end }}

@@ -1,0 +1,17 @@
+{{- if and .Values.serviceMonitor.enabled (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/ServiceMonitor") }}
+# Scrapes the gateway's /metrics: requests, latency, TTFT, tokens, cost, guardrails, circuit state.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: gateway
+  labels:
+    {{- include "telconova.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "telconova.selector" (dict "name" "gateway") | nindent 6 }}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 10s
+{{- end }}

@@ -1,0 +1,70 @@
+# TelcoNova model tier. Installed into the telconova-models namespace by deploy/helmfile.yaml.gotmpl.
+
+# mock: two scriptable mock servers (no GPU). vllm: the two vLLM servers on the GPU.
+mode: mock
+
+namespaces:
+  app: telconova-app
+  observability: telconova-observability
+
+otlpEndpoint: http://alloy.telconova-observability.svc.cluster.local:4318
+logLevel: INFO
+
+litellm:
+  image: ghcr.io/berriai/litellm:v1.112.3
+  secretName: litellm-secrets   # LITELLM_MASTER_KEY, UI_PASSWORD, DATABASE_URL, TRUSTED_API_KEY, EXTERNAL_API_KEY
+  # Contents of infra/litellm/config.yaml. Set by helmfile from the repository file.
+  config: ""
+  resources:
+    requests: {cpu: 200m, memory: 768Mi}
+    limits: {memory: 2Gi}
+
+postgres:
+  image: postgres:17.6-alpine
+  secretName: litellm-db        # POSTGRES_PASSWORD
+  storage: 2Gi
+  storageClassName: ""          # empty: the cluster default
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 512Mi}
+
+mock:
+  image: telconova/mock-llm:dev
+  pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 384Mi}
+
+vllm:
+  image: vllm/vllm-openai:v0.35.0
+  # Host directory holding the Hugging Face cache, mounted into the node by
+  # `minikube start --mount --mount-string=$HOME/.cache/huggingface:/hf-cache`.
+  hfCacheHostPath: /hf-cache
+  shmSize: 2Gi
+  secretName: vllm-secrets       # TRUSTED_API_KEY, EXTERNAL_API_KEY
+  common:
+    maxModelLen: 10000
+    maxNumSeqs: 2
+    extraArgs:
+      - --trust-remote-code
+      - --enforce-eager
+      - --enable-auto-tool-choice
+      - --tool-call-parser=qwen3_coder
+      - --reasoning-parser=qwen3
+      - --language-model-only
+      - --kv-cache-dtype=fp8
+      - '--default-chat-template-kwargs={"enable_thinking": false}'
+  trusted:
+    model: axteam/Qwen3.5-4B-AWQ-4bit
+    gpuMemoryUtilization: "0.5"
+  external:
+    model: axteam/Qwen3.5-2B-AWQ-4bit
+    gpuMemoryUtilization: "0.35"
+  resources:
+    requests: {cpu: "1", memory: 6Gi, nvidia.com/gpu: 1}
+    limits: {memory: 12Gi, nvidia.com/gpu: 1}
+  serviceMonitor:
+    enabled: true
+
+networkPolicy:
+  enabled: true

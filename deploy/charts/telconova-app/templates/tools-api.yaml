@@ -1,0 +1,7 @@
+{{ include "telconova.workload" (dict
+  "root" . "name" "tools-api" "component" "tools" "cfg" .Values.toolsApi "health" "/healthz"
+  "env" (list
+    (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" .Values.otlpEndpoint)
+    (dict "name" "OTEL_SEMCONV_STABILITY_OPT_IN" "value" "http"))
+  "secretName" .Values.toolsApi.secretName
+) }}

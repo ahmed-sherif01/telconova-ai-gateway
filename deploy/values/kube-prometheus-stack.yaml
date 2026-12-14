@@ -1,0 +1,108 @@
+# Prometheus Operator + Prometheus + Grafana. Alertmanager stays off, as in the Compose stack:
+# alerts are shown in Grafana, not sent (see docs/SLO.md).
+crds:
+  enabled: true
+
+alertmanager:
+  enabled: false
+
+# Keep the Kubernetes alerts, minus the ones that only make noise on a single-node minikube
+# (control-plane components bound to localhost) and the always-firing Watchdog.
+defaultRules:
+  create: true
+  rules:
+    etcd: false
+    kubeControllerManager: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+    kubeProxy: false
+  disabled:
+    Watchdog: true
+    InfoInhibitor: true
+kubeEtcd: {enabled: false}
+kubeControllerManager: {enabled: false}
+kubeScheduler: {enabled: false}
+kubeProxy: {enabled: false}
+
+prometheus:
+  prometheusSpec:
+    scrapeInterval: 10s
+    evaluationInterval: 10s
+    retention: 7d
+    # Alloy writes span metrics and the service graph here.
+    enableRemoteWriteReceiver: true
+    # Pick up ServiceMonitors, Probes and PrometheusRules from every namespace and release.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests: {cpu: 200m, memory: 768Mi}
+      limits: {memory: 2Gi}
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          accessModes: [ReadWriteOnce]
+          resources: {requests: {storage: 10Gi}}
+
+grafana:
+  enabled: true
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  ingress:
+    enabled: true
+    ingressClassName: nginx
+    hosts: [grafana.telconova.local]
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
+      folderAnnotation: grafana_folder
+      provider:
+        foldersFromFilesStructure: true
+    datasources:
+      defaultDatasourceEnabled: true
+      alertmanager:
+        enabled: false       # Alertmanager is off; no datasource pointing at nothing
+      uid: prometheus          # the dashboards reference datasource uid "prometheus"
+  # Same datasources and UIDs as infra/grafana/provisioning/datasources/datasources.yaml.
+  additionalDataSources:
+    - name: Loki
+      uid: loki
+      type: loki
+      access: proxy
+      url: http://loki.telconova-observability.svc.cluster.local:3100
+      jsonData:
+        derivedFields:
+          - name: Trace ID
+            matcherType: label
+            matcherRegex: trace_id
+            url: "$${__value.raw}"
+            datasourceUid: tempo
+            urlDisplayLabel: View trace
+    - name: Tempo
+      uid: tempo
+      type: tempo
+      access: proxy
+      url: http://tempo.telconova-observability.svc.cluster.local:3200
+      jsonData:
+        tracesToLogsV2:
+          datasourceUid: loki
+          filterByTraceID: true
+          spanStartTimeShift: "-1h"
+          spanEndTimeShift: "1h"
+          tags:
+            - {key: service.name, value: service_name}
+        serviceMap: {datasourceUid: prometheus}
+        nodeGraph: {enabled: true}
+        lokiSearch: {datasourceUid: loki}
+  grafana.ini:
+    analytics: {reporting_enabled: false, check_for_updates: false}
+    users: {default_theme: dark}
+  defaultDashboardsEnabled: true
+  persistence:
+    enabled: false
