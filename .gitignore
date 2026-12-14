@@ -24,3 +24,6 @@ htmlcov/
 .vscode/
 .DS_Store
 load-test-results/
+
+# Editor-local rules (Cursor)
+.cursor/
